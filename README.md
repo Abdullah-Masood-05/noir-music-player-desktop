@@ -120,10 +120,12 @@ Switch themes inside **Settings** (`Ctrl+,`), which also manages library scan fo
 
 Discover needs nothing to be set up.
 
-- **Charts** come from Last.fm through Noir Player's server
+- **Charts** are Apple Music's top songs, or Deezer's chart when Apple's feed
+  is unavailable, through Noir Player's server
   (`https://noir-player-api.vercel.app`). **Search** asks YouTube Music directly from your computer, so
   results are ranked the way YouTube Music ranks them; if it can't be reached
-  or has no songs, search falls back to Last.fm. Settings → Discover also takes your
+  or has no songs, search falls back to Deezer through the same server. Both
+  services are free and need no account. Settings → Discover also takes your
   own Last.fm key, which calls Last.fm directly on your own quota. For
   development, `LASTFM_API_KEY` in the environment or in a `.env` found from
   the working directory (see `.env.example`) does the same. `NOIR_API_BASE`
