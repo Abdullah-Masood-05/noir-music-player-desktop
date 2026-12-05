@@ -1,13 +1,17 @@
-//! Tints the native Windows title bar to match the app's header, so the top
-//! of the window isn't a grey strip above the red. Uses Windows 11's caption
+//! Tints the native Windows title bar a deep red that sits with the app's
+//! dark chrome instead of Windows' grey. Uses Windows 11's caption
 //! colour; older Windows keeps its default bar. Elsewhere this does nothing.
 
 use gpui_kit::Window;
 
-/// The header's top colour over the window background, as 0xRRGGBB.
-const DARK_CAPTION: u32 = 0x411616;
-const DARK_TEXT: u32 = 0xFFFFFF;
-const LIGHT_CAPTION: u32 = 0xF5D0CF;
+/// A deep oxblood: dark enough to sit with the near-black sidebar under the
+/// bar's left end, with enough red that the header's glow below continues it.
+/// A saturated red here would be the loudest thing at the window's edge.
+const DARK_CAPTION: u32 = 0x1A0C0D;
+/// Soft white rather than pure white, so the title doesn't glare.
+const DARK_TEXT: u32 = 0xE6E6EA;
+/// The light window background with a faint warm tint.
+const LIGHT_CAPTION: u32 = 0xFBF0F0;
 const LIGHT_TEXT: u32 = 0x1A1A1A;
 
 #[cfg(windows)]
@@ -67,7 +71,7 @@ mod tests {
 
     #[test]
     fn colours_are_swapped_into_bgr_order() {
-        assert_eq!(colorref(0x411616), 0x161641);
+        assert_eq!(colorref(0x1A0C0D), 0x0D0C1A);
         assert_eq!(colorref(0x123456), 0x563412);
     }
 
