@@ -4,6 +4,33 @@ Release notes are scoped to the version in `Cargo.toml`. A section here does not
 
 ## [Unreleased]
 
+## [2.6.2]
+
+> [!CAUTION]
+> **Windows may stop Noir Player from running.** Noir Player isn't
+> code-signed, so SmartScreen or Smart App Control can block the installer,
+> and Windows Security can delete the app or the yt-dlp helper Discover needs.
+> If Windows says it blocked the app to protect you, Smart App Control is on:
+> open Windows Security → App & browser control → Smart App Control settings,
+> choose Off, then run the installer again. See
+> [If Windows blocks Noir Player](https://github.com/Abdullah-Masood-05/noir-music-player-desktop#if-windows-blocks-noir-player)
+> for every fix: getting past SmartScreen, turning off Smart App Control,
+> restoring a file Windows Security removed, and adding exclusions for Noir
+> Player's folders.
+
+Version 2.6.2 gives the window a title bar that matches the app.
+
+### Improvements
+
+- **Matching Title Bar on Windows 11**: The bar at the top of the window is a
+  deep red that blends with the app instead of Windows' grey, and a soft light
+  tint in the light theme. It changes along with the theme. Older versions of
+  Windows keep their usual title bar.
+- **Trending and Search Work Again**: Trending now shows Apple Music's top
+  songs, and search uses Deezer when YouTube Music can't be reached. Both are
+  free and need nothing set up. This also fixed Discover in earlier versions
+  without an update.
+
 ## [2.6.1]
 
 > [!CAUTION]
