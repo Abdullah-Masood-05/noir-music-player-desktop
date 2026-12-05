@@ -295,6 +295,8 @@ pub struct NoirPlayerModel {
     discover_search_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The search the Discover list was last loaded for; empty for Trending.
     discover_query: String,
+    /// The theme the title bar was last tinted for; `None` until first drawn.
+    titlebar_light: Option<bool>,
     pub discover_audio_status: Option<String>,
     pub discover_audio_error: Option<String>,
     discover_audio_request: u64,
@@ -476,6 +478,7 @@ impl NoirPlayerModel {
             discover_request: 0,
             discover_search_cancel: Default::default(),
             discover_query: String::new(),
+            titlebar_light: None,
             discover_audio_status: None,
             discover_audio_error: None,
             discover_audio_request: 0,
@@ -2562,6 +2565,11 @@ fn load_discover_art(track: &crate::api::Track) -> Result<Option<std::sync::Arc<
 impl Render for NoirPlayerModel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.release_retired_covers(window);
+        let light = matches!(cx.theme().mode, gpui_kit::component::ThemeMode::Light);
+        if self.titlebar_light != Some(light) {
+            self.titlebar_light = Some(light);
+            crate::titlebar::tint(window, light);
+        }
         let active_tab = self.active_tab;
         let dialog_layer = Root::render_dialog_layer(window, cx);
 

@@ -9,6 +9,7 @@ mod handoff;
 mod library_cache;
 mod media;
 mod single_instance;
+mod titlebar;
 mod tools;
 pub mod update;
 mod views;

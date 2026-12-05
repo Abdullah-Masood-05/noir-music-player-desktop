@@ -33,7 +33,9 @@ installer = ["dep:tauri-bundler", "dep:tauri-utils"]
 [target.'cfg(windows)'.dependencies]
 # Already in the dependency tree; these features read the per-user install's
 # registry entry and the process token at startup.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading"] }
+# Already in the tree through GPUI; reads the window's HWND to tint its title bar.
+raw-window-handle = "0.6"
 tauri-bundler = { version = "=2.9.4", optional = true, default-features = false, features = ["rustls", "platform-certs"] }
 tauri-utils = { version = "=2.9.3", optional = true, default-features = false }
 

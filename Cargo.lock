@@ -5839,6 +5839,7 @@ dependencies = [
  "image",
  "interprocess",
  "lofty",
+ "raw-window-handle",
  "rodio",
  "serde",
  "serde_json",
