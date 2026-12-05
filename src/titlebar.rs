@@ -2,6 +2,9 @@
 //! dark chrome instead of Windows' grey. Uses Windows 11's caption
 //! colour; older Windows keeps its default bar. Elsewhere this does nothing.
 
+// The colours are only applied on Windows.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use gpui_kit::Window;
 
 /// A deep oxblood: dark enough to sit with the near-black sidebar under the
@@ -60,7 +63,6 @@ pub fn tint(window: &Window, light: bool) {
 pub fn tint(_window: &Window, _light: bool) {}
 
 /// 0xRRGGBB to Windows' 0x00BBGGRR.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn colorref(rgb: u32) -> u32 {
     ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
 }
