@@ -8,6 +8,7 @@
 [![Stars](https://img.shields.io/github/stars/Abdullah-Masood-05/noir-music-player-desktop?style=flat&logo=github&color=E53935)](https://github.com/Abdullah-Masood-05/noir-music-player-desktop/stargazers)
 [![Sponsor](https://img.shields.io/badge/sponsor-Polar-db61a2?logo=githubsponsors&logoColor=white)](https://buy.polar.sh/polar_cl_iccBChKQyqil3EgBBtV6qM3lfDpLk4sVu1OpK1j0jQ4)
 [![Build targets](https://img.shields.io/badge/build_targets-Windows%20%7C%20macOS%20%7C%20Linux-555)](#packaging-and-releases)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/noir-player/)
 
 > ⭐ **Enjoying Noir Player?** If it's useful to you, please [star it on GitHub](https://github.com/Abdullah-Masood-05/noir-music-player-desktop). It's free and it helps other people find it. To support its development, you can also [sponsor it on Polar](https://buy.polar.sh/polar_cl_iccBChKQyqil3EgBBtV6qM3lfDpLk4sVu1OpK1j0jQ4).
 
