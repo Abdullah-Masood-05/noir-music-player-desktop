@@ -4,6 +4,15 @@ Release notes are scoped to the version in `Cargo.toml`. A section here does not
 
 ## [Unreleased]
 
+### Improvements
+
+- **Smoother Scrolling in Long Lists**: The mouse wheel now eases through
+  Favorites, Recently Played, All Songs, playlists and the Up Next queue the
+  same way it does everywhere else, instead of jumping a notch at a time.
+- **Scrollable Recently Played Shelf**: The Home shelf now holds your last 20
+  songs. Scroll the mouse wheel over it to move through them, and a trackpad
+  swipe works too. At either end the wheel carries on scrolling the page.
+
 ## [2.6.2]
 
 > [!CAUTION]

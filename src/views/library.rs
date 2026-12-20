@@ -12,8 +12,9 @@ use gpui_kit::*;
 
 use crate::app::{Collection, LibraryTab, NoirPlayerModel, SortMode};
 use crate::media::Track;
+use crate::views::ui::motion::{keyed_scroll_handle, scroll_edges, smooth_wheel};
 use crate::views::ui::{
-    dynamic_border, dynamic_divider, dynamic_hover, dynamic_muted, dynamic_panel,
+    dynamic_bg, dynamic_border, dynamic_divider, dynamic_hover, dynamic_muted, dynamic_panel,
     dynamic_row_hover, dynamic_subtitle, dynamic_text, format_duration, icon_text, img_from_image,
     menu_transition, red, red_a, smooth_scroll, tab_transition, top_fade, waveform, white,
 };
@@ -26,6 +27,8 @@ const HEADING_HEIGHT: f32 = 40.0;
 /// Home tab preview bound. The full queue is still handed to playback; only
 /// the rows built per frame are capped.
 const HOME_PREVIEW_ROWS: usize = 200;
+/// Cards on the home "Recently Played" shelf; the row scrolls sideways.
+const RECENT_SHELF_ITEMS: usize = 20;
 
 pub fn render_library(
     model: &mut NoirPlayerModel,
@@ -478,7 +481,7 @@ fn songs_page(
                 .gap(px(24.0))
                 .when(show_hero, |d| d.child(hero(model, is_light)))
                 .when(show_recent, |d| {
-                    d.child(recently_played_shelf(model, recent, is_light, cx))
+                    d.child(recently_played_shelf(model, recent, window, is_light, cx))
                 })
                 .child(if indices.is_empty() {
                     empty_state(empty.0, empty.1, is_light).into_any_element()
@@ -651,11 +654,20 @@ fn greeting() -> &'static str {
 fn recently_played_shelf(
     model: &NoirPlayerModel,
     recent: Vec<usize>,
+    window: &mut Window,
     is_light: bool,
     cx: &mut Context<NoirPlayerModel>,
 ) -> Div {
-    let shown: Vec<usize> = recent.iter().copied().take(6).collect();
+    let shown: Vec<usize> = recent.iter().copied().take(RECENT_SHELF_ITEMS).collect();
     let queue = shown.clone();
+    // The shelf scrolls sideways. Its handle is kept across the per-tick
+    // re-renders, or the row would snap back to the start while a song plays.
+    let scroll = keyed_scroll_handle("recent-shelf", window, cx);
+    let (fade_before, fade_after) = scroll_edges(
+        f32::from(scroll.offset().x),
+        f32::from(scroll.max_offset().x),
+    );
+    let page_bg = dynamic_bg(is_light);
 
     v_flex()
         .w_full()
@@ -692,67 +704,101 @@ fn recently_played_shelf(
                 ),
         )
         .child(
-            h_flex()
+            div()
+                .relative()
                 .w_full()
-                .gap(px(16.0))
-                .children(shown.iter().map(|&index| {
-                    let queue = queue.clone();
-                    let Some(track) = model.tracks.get(index) else {
-                        return div().id(("recent-missing", index));
-                    };
-                    let playing = model.current == Some(index);
-                    v_flex()
-                        .id(("recent-card", index))
-                        .w(px(158.0))
-                        .gap(px(8.0))
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.88))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.play_collection(queue.clone(), index, cx);
-                        }))
-                        .child(
-                            div()
-                                .size(px(158.0))
-                                .rounded_xl()
-                                .overflow_hidden()
-                                .relative()
-                                .child(artwork_thumb(track, 158.0))
-                                .when(playing, |d| {
-                                    d.child(
-                                        div()
-                                            .absolute()
-                                            .inset_0()
-                                            .border_2()
-                                            .border_color(red())
-                                            .rounded_xl(),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if playing {
-                                    red()
-                                } else {
-                                    dynamic_text(is_light)
-                                })
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(track.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .text_xs()
-                                .text_color(dynamic_subtitle(is_light))
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(track.artist.clone()),
-                        )
-                })),
+                .child(
+                    h_flex()
+                        .id("recent-shelf")
+                        .w_full()
+                        .gap(px(16.0))
+                        .overflow_x_scroll()
+                        .lock_scroll_axis()
+                        .track_scroll(&scroll)
+                        .children(shown.iter().map(|&index| {
+                            let queue = queue.clone();
+                            let Some(track) = model.tracks.get(index) else {
+                                return div().id(("recent-missing", index));
+                            };
+                            let playing = model.current == Some(index);
+                            v_flex()
+                                .id(("recent-card", index))
+                                .w(px(158.0))
+                                .flex_shrink_0()
+                                .gap(px(8.0))
+                                .cursor_pointer()
+                                .hover(|s| s.opacity(0.88))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.play_collection(queue.clone(), index, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .size(px(158.0))
+                                        .rounded_xl()
+                                        .overflow_hidden()
+                                        .relative()
+                                        .child(artwork_thumb(track, 158.0))
+                                        .when(playing, |d| {
+                                            d.child(
+                                                div()
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .border_2()
+                                                    .border_color(red())
+                                                    .rounded_xl(),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if playing {
+                                            red()
+                                        } else {
+                                            dynamic_text(is_light)
+                                        })
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(track.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(dynamic_subtitle(is_light))
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(track.artist.clone()),
+                                )
+                        })),
+                )
+                .when(fade_before, |d| d.child(shelf_fade(page_bg, true)))
+                .when(fade_after, |d| d.child(shelf_fade(page_bg, false)))
+                .child(smooth_wheel(
+                    "recent-shelf",
+                    &scroll,
+                    Axis::Horizontal,
+                    true,
+                )),
         )
+}
+
+/// A soft fade over one end of the shelf, hinting that more cards wait past it.
+fn shelf_fade(page_bg: Hsla, leading: bool) -> Div {
+    let (start, end) = if leading { (1.0, 0.0) } else { (0.0, 1.0) };
+    let edge = div().absolute().top_0().bottom_0().w(px(56.0));
+    let edge = if leading {
+        edge.left_0()
+    } else {
+        edge.right_0()
+    };
+    edge.bg(linear_gradient(
+        90.0,
+        linear_color_stop(page_bg.opacity(start), 0.0),
+        linear_color_stop(page_bg.opacity(end), 1.0),
+    ))
 }
 
 /// The song list: a column header, then one block per alphabetical section.
@@ -863,7 +909,7 @@ pub fn keyed_virtual_scroll(
 
 /// Wraps a virtual list with a visible, draggable scrollbar overlay, matching
 /// every other scrollable view in the app (`smooth_scroll` pairs one the same
-/// way).
+/// way), and eases its mouse-wheel scrolling like `smooth_scroll` does.
 pub fn with_virtual_scrollbar(
     list: VirtualList,
     handle: &VirtualListScrollHandle,
@@ -876,10 +922,16 @@ pub fn with_virtual_scrollbar(
         .child(
             div().absolute().inset_0().child(
                 Scrollbar::vertical(handle)
-                    .id((list_id, "scrollbar"))
+                    .id((list_id.clone(), "scrollbar"))
                     .viewport_from_layout(),
             ),
         )
+        .child(smooth_wheel(
+            (list_id, "wheel"),
+            handle.base_handle(),
+            Axis::Vertical,
+            false,
+        ))
         .into_any_element()
 }
 
