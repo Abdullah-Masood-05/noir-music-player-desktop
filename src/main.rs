@@ -7,6 +7,7 @@ mod crash;
 mod discover_art;
 mod handoff;
 mod library_cache;
+mod lyrics;
 mod media;
 mod single_instance;
 mod titlebar;

@@ -5,10 +5,10 @@ use gpui_kit::*;
 
 use crate::app::{ActiveTab, NoirPlayerModel};
 use crate::views::library::{album_line, artwork_thumb};
+use crate::views::lyrics::lyrics_card;
 use crate::views::ui::{
     dynamic_bg, dynamic_border, dynamic_card, dynamic_muted, dynamic_row_hover, dynamic_subtitle,
-    dynamic_text, format_duration, icon_text, img_from_image, red, red_a, smooth_scroll, waveform,
-    white,
+    dynamic_text, format_duration, icon_text, img_from_image, red, red_a, waveform, white,
 };
 use crate::widgets::player_bar::{
     repeat_icon, seek_bar, volume_icon, volume_track, VolumeTrackSize,
@@ -65,11 +65,14 @@ pub fn render_player(
                         .w_full()
                         .items_stretch()
                         .child(
-                            div()
+                            v_flex()
                                 .w(px(320.0))
                                 .flex_shrink_0()
+                                .min_h_0()
                                 .p(px(18.0))
-                                .when(model.lyrics_open, |d| d.child(lyrics_card(model, is_light))),
+                                .when(model.lyrics_open, |d| {
+                                    d.child(lyrics_card(model, is_light, window, cx))
+                                }),
                         )
                         .child(
                             v_flex()
@@ -535,47 +538,6 @@ fn up_next_card(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPl
                         .child(icon_text(MusicIcon::ChevronRight, 16.0)),
                 )
         }))
-}
-
-fn lyrics_card(model: &NoirPlayerModel, is_light: bool) -> Div {
-    v_flex()
-        .w_full()
-        .h(px(420.0))
-        .p(px(12.0))
-        .gap(px(8.0))
-        .rounded_lg()
-        .bg(if is_light {
-            dynamic_card(is_light)
-        } else {
-            white(0.05)
-        })
-        .border_1()
-        .border_color(dynamic_border(is_light))
-        .child(
-            div()
-                .px(px(4.0))
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(dynamic_text(is_light))
-                .child("Lyrics"),
-        )
-        .child(match model.lyrics.clone() {
-            Some(lyrics) => smooth_scroll(
-                "player-lyrics-scroll",
-                div()
-                    .text_sm()
-                    .line_height(px(22.0))
-                    .text_color(dynamic_subtitle(is_light))
-                    .child(lyrics),
-            )
-            .into_any_element(),
-            None => div()
-                .px(px(4.0))
-                .text_xs()
-                .text_color(dynamic_muted(is_light))
-                .child("No lyrics are saved in this file's tags.")
-                .into_any_element(),
-        })
 }
 
 fn action_bar(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPlayerModel>) -> Div {

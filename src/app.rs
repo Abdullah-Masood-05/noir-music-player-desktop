@@ -313,8 +313,9 @@ pub struct NoirPlayerModel {
     pub media_menu_open: bool,
     pub queue_open: bool,
     pub lyrics_open: bool,
-    pub lyrics: Option<String>,
-    lyrics_path: Option<PathBuf>,
+    pub lyrics: crate::views::lyrics::LyricsPanel,
+    /// The "search again" box of the lyrics panel.
+    pub lyrics_search: Entity<InputState>,
     /// Laid-out bounds of the player bar scrubber, used to map clicks to a time.
     pub seek_bounds: Option<Bounds<Pixels>>,
     /// Laid-out bounds of the volume slider track.
@@ -409,8 +410,14 @@ impl NoirPlayerModel {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search tracks (Enter)"));
         let settings_search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Select an option..."));
+        let lyrics_search = cx.new(|cx| InputState::new(window, cx).placeholder("Artist - Title"));
         let lastfm_key_input = Self::api_key_input(&store.lastfm_api_key, window, cx);
         let subscriptions = vec![
+            cx.subscribe(&lyrics_search, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.search_lyrics(cx);
+                }
+            }),
             cx.subscribe(&lastfm_key_input, |this, input, event: &InputEvent, cx| {
                 this.api_key_event(ApiKeyField::LastFm, &input, event, cx)
             }),
@@ -496,8 +503,8 @@ impl NoirPlayerModel {
             media_menu_open: false,
             queue_open: true,
             lyrics_open: false,
-            lyrics: None,
-            lyrics_path: None,
+            lyrics: crate::views::lyrics::LyricsPanel::new(),
+            lyrics_search,
             seek_bounds: None,
             volume_bounds: None,
             slider_drag: None,
@@ -1626,36 +1633,10 @@ impl NoirPlayerModel {
         self.lyrics_open = !self.lyrics_open;
         if self.lyrics_open {
             self.refresh_lyrics(cx);
+        } else {
+            self.lyrics.search_open = false;
         }
         cx.notify();
-    }
-
-    /// Loads the lyrics tag of the playing song in the background, once per file.
-    pub fn refresh_lyrics(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.now_playing().map(|track| track.path.clone()) else {
-            self.lyrics = None;
-            self.lyrics_path = None;
-            return;
-        };
-        if self.lyrics_path.as_ref() == Some(&path) {
-            return;
-        }
-        self.lyrics_path = Some(path.clone());
-        self.lyrics = None;
-        cx.spawn(async move |this, cx| {
-            let lookup = path.clone();
-            let lyrics = cx
-                .background_executor()
-                .spawn(async move { crate::media::read_lyrics(&lookup) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.lyrics_path.as_ref() == Some(&path) {
-                    this.lyrics = lyrics;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     /// Opens the per-song action sheet behind a row's "more" button.
@@ -2614,8 +2595,12 @@ impl Render for NoirPlayerModel {
                 .is_focused(window);
             // The search boxes are not on the player screen, so focus left in one
             // would swallow Escape and the playback keys there.
-            let search_keeps_focus =
-                active_tab != ActiveTab::Player && (lib_search_focused || disc_search_focused);
+            let lyrics_search_focused = self.lyrics_search_focused(window, cx);
+            let search_keeps_focus = if active_tab == ActiveTab::Player {
+                lyrics_search_focused && self.lyrics.search_open
+            } else {
+                lib_search_focused || disc_search_focused
+            };
             if !search_keeps_focus && !self.root_focus_handle.is_focused(window) {
                 window.focus(&self.root_focus_handle, cx);
             }
@@ -2659,7 +2644,8 @@ impl Render for NoirPlayerModel {
                         .settings_search
                         .read(cx)
                         .focus_handle(cx)
-                        .is_focused(window);
+                        .is_focused(window)
+                    || this.lyrics_search_focused(window, cx);
 
                 let k = event.keystroke.key.trim();
                 let ctrl_or_cmd =
@@ -2667,7 +2653,13 @@ impl Render for NoirPlayerModel {
                 let shift = event.keystroke.modifiers.shift;
                 let alt = event.keystroke.modifiers.alt;
 
-                if k.eq_ignore_ascii_case("escape") || k.eq_ignore_ascii_case("esc") {
+                if (k.eq_ignore_ascii_case("escape") || k.eq_ignore_ascii_case("esc"))
+                    && this.lyrics.search_open
+                    && this.lyrics_search_focused(window, cx)
+                {
+                    this.close_lyrics_search(window, cx);
+                    cx.stop_propagation();
+                } else if k.eq_ignore_ascii_case("escape") || k.eq_ignore_ascii_case("esc") {
                     let action = escape_action(EscapeContext {
                         song_menu: this.song_menu.is_some(),
                         update_dialog: this.update_dialog_open,

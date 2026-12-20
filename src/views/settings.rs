@@ -362,8 +362,9 @@ fn build_rows(
 
     // ── Playback rows ───────────────────────────────────────────────────────────
     let pb_visible = cat == SettingsCategory::All || cat == SettingsCategory::Playback;
-    let pb_match =
-        query.is_empty() || "playback seek skip interval seconds resume startup".contains(query);
+    let pb_match = query.is_empty()
+        || "playback seek skip interval seconds resume startup lyrics online lrclib youtube"
+            .contains(query);
 
     if pb_visible && pb_match {
         let interval = model.store.seek_interval_seconds;
@@ -423,6 +424,30 @@ fn build_rows(
                     cx,
                     |this, _, _, cx| {
                         this.store.resume_last_song = !this.store.resume_last_song;
+                        this.save_current_store(cx);
+                    },
+                ))
+                .into_any_element(),
+        );
+        idx += 1;
+
+        let online_lyrics = model.store.online_lyrics;
+        let active = idx == selected;
+        rows.push(
+            row_base(idx, active, is_light, cx)
+                .justify_between()
+                .child(label_cell(
+                    "Online Lyrics",
+                    "Look up lyrics on LRCLIB and YouTube Music using the song's title, artist and duration.",
+                    is_light,
+                ))
+                .child(toggle_switch(
+                    "online-lyrics-toggle",
+                    online_lyrics,
+                    is_light,
+                    cx,
+                    |this, _, _, cx| {
+                        this.store.online_lyrics = !this.store.online_lyrics;
                         this.save_current_store(cx);
                     },
                 ))

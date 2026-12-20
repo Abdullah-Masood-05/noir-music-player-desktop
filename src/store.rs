@@ -38,6 +38,10 @@ pub struct Store {
     pub volume: f32,
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    /// Look lyrics up on LRCLIB and YouTube Music. Lyrics beside the file and
+    /// in its tags are read either way.
+    #[serde(default = "default_online_lyrics")]
+    pub online_lyrics: bool,
     /// The Last.fm key entered in Settings. Empty means Discover goes
     /// through Noir Player's server rather than calling Last.fm directly.
     #[serde(default)]
@@ -171,6 +175,10 @@ fn default_auto_check_updates() -> bool {
     true
 }
 
+fn default_online_lyrics() -> bool {
+    true
+}
+
 impl Default for Store {
     fn default() -> Self {
         Self {
@@ -188,6 +196,7 @@ impl Default for Store {
             resume_last_song: true,
             volume: 0.9,
             auto_check_updates: true,
+            online_lyrics: true,
             lastfm_api_key: String::new(),
             discover_format: crate::ytdlp::AudioFormat::Original,
             shuffle: false,

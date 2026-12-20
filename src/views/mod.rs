@@ -1,6 +1,7 @@
 pub mod discover;
 pub mod equalizer;
 pub mod library;
+pub mod lyrics;
 pub mod player;
 pub mod playlists;
 pub mod settings;
