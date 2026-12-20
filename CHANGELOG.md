@@ -4,6 +4,28 @@ Release notes are scoped to the version in `Cargo.toml`. A section here does not
 
 ## [Unreleased]
 
+### Highlights & New Features
+
+- **Synced Lyrics**: The lyrics panel on the Now Playing page finds lyrics
+  for the song you're playing and follows along. The current line is
+  highlighted and the panel scrolls to keep it in view. Click a line to jump
+  to it, or scroll away and it waits a few seconds before following again.
+- **Where Lyrics Come From**: A `.lrc` or `.txt` file next to the song comes
+  first, then the lyrics saved in the file's tags, then LRCLIB and YouTube
+  Music. The panel says which one it used. Lyrics you've found are kept on
+  your computer, so they show up instantly the next time.
+- **Fix the Timing**: Lyrics that run early or late can be moved half a second
+  at a time. Noir Player remembers the adjustment for that song.
+- **Search Again**: If the lyrics are for the wrong song, or missing, search
+  LRCLIB yourself, pick the right entry, and Noir Player keeps your choice. You
+  can also mark a song as having no lyrics.
+- **Online Lyrics Setting**: **Settings > Playback > Online Lyrics** turns the
+  lookup on LRCLIB and YouTube Music off. It sends the song's title, artist, album
+  (when it has one) and duration, and nothing else. Lyrics beside the file and in its tags are
+  always read.
+- **Better Matching**: Titles like "03 - Artist - Song (Official Video).mp3"
+  are tidied before searching.
+
 ## [2.6.2]
 
 > [!CAUTION]

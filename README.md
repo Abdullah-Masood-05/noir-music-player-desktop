@@ -93,7 +93,7 @@ A row plays when clicked and reveals a Play button and a heart on hover. Its men
 
 The queue rail on the right shows the playing song followed by everything still to come. Songs can be dropped from it individually or cleared in one go, and the rail collapses to a slim strip you can click to bring it back. The queue button in the player bar does the same.
 
-The player bar carries the artwork, transport controls, the scrubber, volume, and toggles for lyrics and the equalizer. Clicking the artwork opens the now playing page, which fills the window with the cover art, the transport, an Up Next card and a lyrics panel. Lyrics come from the file's own lyrics tag; a file without one says so rather than fetching anything.
+The player bar carries the artwork, transport controls, the scrubber, volume, and toggles for lyrics and the equalizer. Clicking the artwork opens the now playing page, which fills the window with the cover art, the transport, an Up Next card and a lyrics panel. Lyrics come from a `.lrc` or `.txt` file beside the song, then the file's own lyrics tag, then the free LRCLIB database and YouTube Music's timed lyrics. Synced lyrics highlight the current line, scroll with the song and jump to a line when clicked; each song's timing can be nudged half a second at a time, and a search box picks different lyrics when the first guess is wrong. Found lyrics are cached on your computer. The online lookup sends the song's title, artist, album (when it has one) and duration and can be switched off with **Online Lyrics** in Settings.
 
 ### Themes
 
