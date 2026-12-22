@@ -14,6 +14,14 @@ use crate::views::ui::{
 pub fn render_discover(model: &mut NoirPlayerModel, cx: &mut Context<NoirPlayerModel>) -> Div {
     let is_light = matches!(cx.theme().mode, gpui_kit::component::ThemeMode::Light);
     let query = model.discover_search.read(cx).value();
+    // Fallback: row ✕ is gone when the list isn't showing the running job's track, so the banner keeps a Cancel.
+    let show_audio_cancel = model.discover_audio_busy()
+        && !(!model.discover_loading
+            && model.discover_error.is_none()
+            && model
+                .discover_tracks
+                .iter()
+                .any(|track| model.discover_jobs.is_for(track)));
     let content = if model.discover_loading {
         div()
             .p_4()
@@ -228,7 +236,7 @@ pub fn render_discover(model: &mut NoirPlayerModel, cx: &mut Context<NoirPlayerM
                                 .text_color(dynamic_text(is_light))
                                 .child(status),
                         )
-                        .when(model.discover_audio_busy(), |row| {
+                        .when(show_audio_cancel, |row| {
                             row.child(
                                 Button::new("discover-cancel-audio")
                                     .label("Cancel")
