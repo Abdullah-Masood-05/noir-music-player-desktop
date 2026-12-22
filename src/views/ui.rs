@@ -1,10 +1,16 @@
 use std::time::Duration;
 
+use gpui_kit::assets::IconName as MusicIcon;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{h_flex, ActiveTheme, Disableable, Sizable, Theme, ThemeMode};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+use crate::app::NoirPlayerModel;
+use crate::widgets::queue_panel::{QUEUE_HANDLE_WIDTH, QUEUE_WIDTH};
+use crate::widgets::sidebar::SIDEBAR_WIDTH;
 
 #[path = "motion.rs"]
 pub mod motion;
@@ -348,6 +354,58 @@ pub fn icon_text(kind: gpui_kit::assets::IconName, size: f32) -> Div {
 /// Height of a pill button, and the width of an icon-only one.
 pub const PILL_HEIGHT: f32 = 36.0;
 
+/// Width left for the page between the sidebar and the queue rail.
+pub fn pane_width(model: &NoirPlayerModel, window: &Window) -> f32 {
+    let queue_width = if model.queue_open {
+        QUEUE_WIDTH
+    } else {
+        QUEUE_HANDLE_WIDTH
+    };
+    f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - queue_width
+}
+
+/// The theme's line and fill colour: black on light, white on dark.
+fn ink(is_light: bool, alpha: f32) -> Hsla {
+    if is_light {
+        hsla(0.0, 0.0, 0.0, alpha)
+    } else {
+        white(alpha)
+    }
+}
+
+/// The page search field: a pill that matches the outlined buttons beside it,
+/// with a leading icon, a clear button and a red edge while focused.
+pub fn search_field(input: &Entity<InputState>, window: &Window, cx: &App) -> Input {
+    let is_light = matches!(cx.theme().mode, ThemeMode::Light);
+    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+    let field = Input::new(input)
+        .prefix(
+            div()
+                .text_color(if focused {
+                    red()
+                } else {
+                    dynamic_muted(is_light)
+                })
+                .child(icon_text(MusicIcon::Search, 18.0)),
+        )
+        .cleanable(true)
+        // `Input::h` only sizes multi-line fields.
+        .min_h(px(PILL_HEIGHT))
+        .rounded(px(PILL_HEIGHT / 2.0))
+        .pl(px(14.0))
+        // The stock ring is neutral; the red border replaces it.
+        .focus_bordered(false)
+        .bg(ink(is_light, 0.036))
+        .border_color(if focused { red() } else { ink(is_light, 0.18) });
+    // Keeps the clear button off the curve. Only with text, so that an empty
+    // field leaves the whole width to the placeholder.
+    if input.read(cx).value().is_empty() {
+        field
+    } else {
+        field.suffix(div().w(px(2.0)))
+    }
+}
+
 /// How much a pill button asks for attention.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PillTone {
@@ -366,13 +424,7 @@ pub enum PillTone {
 /// the caller, so an icon-only button stays a true circle.
 pub fn pill(button: Button, tone: PillTone, disabled: bool, cx: &App) -> Button {
     let is_light = matches!(cx.theme().mode, ThemeMode::Light);
-    let ink = |alpha: f32| {
-        if is_light {
-            hsla(0.0, 0.0, 0.0, alpha)
-        } else {
-            white(alpha)
-        }
-    };
+    let ink = |alpha: f32| ink(is_light, alpha);
     let (line, hover, pressed, text) = match tone {
         PillTone::Outline => (ink(0.18), ink(0.07), ink(0.13), dynamic_text(is_light)),
         PillTone::Quiet => (ink(0.10), ink(0.06), ink(0.11), dynamic_subtitle(is_light)),

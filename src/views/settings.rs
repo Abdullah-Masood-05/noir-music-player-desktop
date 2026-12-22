@@ -7,7 +7,7 @@ use gpui_kit::*;
 use crate::app::NoirPlayerModel;
 use crate::views::ui::{
     backdrop_transition, dynamic_inner_surface, dynamic_modal_surface, icon_text, modal_transition,
-    red, smooth_scroll, white,
+    red, search_field, smooth_scroll, white,
 };
 
 fn c(hex: u32) -> Hsla {
@@ -49,6 +49,7 @@ enum UpdateAction {
 
 pub fn render_settings_modal(
     model: &mut NoirPlayerModel,
+    window: &Window,
     cx: &mut Context<NoirPlayerModel>,
 ) -> impl IntoElement {
     let is_light = matches!(cx.theme().mode, gpui_kit::component::ThemeMode::Light);
@@ -139,7 +140,7 @@ pub fn render_settings_modal(
                             window.focus(&this.settings_focus_handle, cx);
                         }
                     }))
-                    .child(modal_header(model, is_light, cx))
+                    .child(modal_header(model, window, is_light, cx))
                     .child(category_chips(model, is_light, cx))
                     .child(smooth_scroll(
                         "settings-smooth-scroll",
@@ -164,7 +165,12 @@ pub fn render_settings_modal(
     )
 }
 
-fn modal_header(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPlayerModel>) -> Div {
+fn modal_header(
+    model: &NoirPlayerModel,
+    window: &Window,
+    is_light: bool,
+    cx: &mut Context<NoirPlayerModel>,
+) -> Div {
     h_flex()
         .w_full()
         .items_center()
@@ -175,12 +181,6 @@ fn modal_header(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPl
         .border_color(if is_light { c(0xE4E4E7) } else { c(0x1E1E22) })
         .child(
             div()
-                .text_color(if is_light { c(0x71717A) } else { white(0.4) })
-                .flex_shrink_0()
-                .child(icon_text(MusicIcon::Search, 16.0)),
-        )
-        .child(
-            div()
                 .flex_1()
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     let k = event.keystroke.key.trim();
@@ -189,7 +189,7 @@ fn modal_header(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPl
                         this.close_settings(cx);
                     }
                 }))
-                .child(Input::new(&model.settings_search)),
+                .child(search_field(&model.settings_search, window, cx)),
         )
         .child(
             div()

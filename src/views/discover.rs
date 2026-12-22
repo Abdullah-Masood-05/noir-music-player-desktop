@@ -1,6 +1,5 @@
 use gpui_kit::assets::IconName as MusicIcon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -8,10 +7,9 @@ use gpui_kit::*;
 use crate::app::NoirPlayerModel;
 use crate::views::ui::{
     dynamic_border, dynamic_subtitle, dynamic_surface, dynamic_text, icon_text, img_from_image,
-    lastfm_mark, pill, red, red_a, top_fade, youtube_mark, AccentPill, PillTone, PILL_HEIGHT,
+    lastfm_mark, pane_width, pill, red, red_a, search_field, top_fade, youtube_mark, AccentPill,
+    PillTone, PILL_HEIGHT,
 };
-use crate::widgets::queue_panel::{QUEUE_HANDLE_WIDTH, QUEUE_WIDTH};
-use crate::widgets::sidebar::SIDEBAR_WIDTH;
 
 /// Width of the "Open on …" pill, the longest of a row's actions.
 const LINK_WIDTH: f32 = 188.0;
@@ -44,13 +42,7 @@ pub fn render_discover(
     window: &Window,
     cx: &mut Context<NoirPlayerModel>,
 ) -> Div {
-    let queue_width = if model.queue_open {
-        QUEUE_WIDTH
-    } else {
-        QUEUE_HANDLE_WIDTH
-    };
-    let pane_width = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - queue_width;
-    let compact = pane_width < COMPACT_BELOW;
+    let compact = pane_width(model, window) < COMPACT_BELOW;
     let is_light = matches!(cx.theme().mode, gpui_kit::component::ThemeMode::Light);
     let query = model.discover_search.read(cx).value();
     // Fallback: row ✕ is gone when the list isn't showing the running job's track, so the banner keeps a Cancel.
@@ -272,15 +264,11 @@ pub fn render_discover(
                         .items_center()
                         .flex_shrink_0()
                         .child(
-                            div().flex_1().min_w_0().child(
-                                Input::new(&model.discover_search)
-                                    .cleanable(true)
-                                    .h(px(PILL_HEIGHT))
-                                    .rounded(px(PILL_HEIGHT / 2.0))
-                                    // Keep the text and the clear button off the curves.
-                                    .pl(px(30.0))
-                                    .suffix(div().w(px(6.0))),
-                            ),
+                            div().flex_1().min_w_0().child(search_field(
+                                &model.discover_search,
+                                window,
+                                cx,
+                            )),
                         )
                         .child(pill(
                             row_button(

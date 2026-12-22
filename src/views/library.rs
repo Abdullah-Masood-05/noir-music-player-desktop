@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName as MusicIcon;
 use gpui_kit::base::{v_virtual_list, VirtualList, VirtualListScrollHandle};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
@@ -16,12 +16,20 @@ use crate::views::ui::motion::{keyed_scroll_handle, scroll_edges, smooth_wheel};
 use crate::views::ui::{
     dynamic_bg, dynamic_border, dynamic_divider, dynamic_hover, dynamic_muted, dynamic_panel,
     dynamic_row_hover, dynamic_subtitle, dynamic_text, format_duration, icon_text, img_from_image,
-    menu_transition, red, red_a, smooth_scroll, tab_transition, top_fade, waveform, white,
+    menu_transition, pane_width, pill, red, red_a, search_field, smooth_scroll, tab_transition,
+    top_fade, waveform, white, PillTone, PILL_HEIGHT,
 };
 
 const CONTENT_PADDING: f32 = 24.0;
-const SORT_BUTTON_WIDTH: f32 = 170.0;
-const MEDIA_BUTTON_WIDTH: f32 = 160.0;
+const SORT_PICKER_WIDTH: f32 = 160.0;
+const MEDIA_PICKER_WIDTH: f32 = 170.0;
+const TOOLBAR_GAP: f32 = 8.0;
+/// Below this pane width the pickers shrink to icons.
+const ICON_PICKERS_BELOW: f32 = 820.0;
+/// Below this pane width the toolbar moves under the title.
+const STACKED_HEADER_BELOW: f32 = 600.0;
+const HEADER_HEIGHT: f32 = 78.0;
+const STACKED_HEADER_HEIGHT: f32 = 108.0;
 const ROW_HEIGHT: f32 = 46.0;
 const HEADING_HEIGHT: f32 = 40.0;
 /// Home tab preview bound. The full queue is still handed to playback; only
@@ -39,6 +47,7 @@ pub fn render_library(
     let tab = model.library_tab;
     let detail = model.library_detail.clone();
     let menus_open = model.sort_menu_open || model.media_menu_open;
+    let layout = HeaderLayout::for_width(pane_width(model, window));
 
     let body = match detail.as_ref() {
         Some(collection) => {
@@ -67,7 +76,7 @@ pub fn render_library(
                 .min_h_0()
                 .w_full()
                 .relative()
-                .child(header(model, is_light, cx))
+                .child(header(model, layout, window, is_light, cx))
                 .child(tab_transition(
                     format!("library-body-{tab:?}-{detail:?}"),
                     body,
@@ -91,19 +100,64 @@ pub fn render_library(
         .when(model.media_menu_open, |d| {
             d.child(menu_transition(
                 "media-menu-anim",
-                media_menu(model, is_light, cx),
+                media_menu(model, layout, is_light, cx),
             ))
         })
         .when(model.sort_menu_open, |d| {
             d.child(menu_transition(
                 "sort-menu-anim",
-                sort_menu(model, is_light, cx),
+                sort_menu(model, layout, is_light, cx),
             ))
         })
 }
 
+/// How the header fits its pane.
+#[derive(Clone, Copy)]
+struct HeaderLayout {
+    icon_pickers: bool,
+    stacked: bool,
+}
+
+impl HeaderLayout {
+    fn for_width(width: f32) -> Self {
+        Self {
+            icon_pickers: width < ICON_PICKERS_BELOW,
+            stacked: width < STACKED_HEADER_BELOW,
+        }
+    }
+
+    /// Where a picker's menu starts: just under the toolbar.
+    fn menu_top(self) -> f32 {
+        if self.stacked {
+            (STACKED_HEADER_HEIGHT + PILL_HEIGHT) / 2.0 + 24.0
+        } else {
+            (HEADER_HEIGHT + PILL_HEIGHT) / 2.0 + 6.0
+        }
+    }
+
+    /// Distance from the pane's right edge to the sort picker's right edge.
+    fn sort_menu_right(self) -> f32 {
+        CONTENT_PADDING + PILL_HEIGHT + TOOLBAR_GAP
+    }
+
+    fn media_menu_right(self) -> f32 {
+        let sort_width = if self.icon_pickers {
+            PILL_HEIGHT
+        } else {
+            SORT_PICKER_WIDTH
+        };
+        self.sort_menu_right() + sort_width + TOOLBAR_GAP
+    }
+}
+
 /// Page title, library search, and the media/sort pickers.
-fn header(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPlayerModel>) -> Div {
+fn header(
+    model: &NoirPlayerModel,
+    layout: HeaderLayout,
+    window: &Window,
+    is_light: bool,
+    cx: &mut Context<NoirPlayerModel>,
+) -> Div {
     let title = match model.library_detail.as_ref() {
         Some(collection) => collection.name().to_string(),
         None => match model.library_tab {
@@ -117,125 +171,121 @@ fn header(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPlayerMo
         },
     };
     let in_detail = model.library_detail.is_some() || model.library_tab == LibraryTab::AllSongs;
-    let field = FieldStyle::of(cx);
+    let filtered = model.selected_folder_filter.is_some();
 
-    h_flex()
-        .w_full()
-        .flex_shrink_0()
-        .h(px(78.0))
-        .px(px(CONTENT_PADDING))
-        .gap(px(16.0))
+    let heading = h_flex()
+        .min_w_0()
         .items_center()
+        .gap(px(10.0))
+        .when(in_detail, |d| {
+            d.child(
+                div()
+                    .id("library-back")
+                    .size(px(32.0))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_color(dynamic_subtitle(is_light))
+                    .hover(move |s| {
+                        s.bg(dynamic_row_hover(is_light))
+                            .text_color(dynamic_text(is_light))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.library_detail.is_some() {
+                            this.library_detail = None;
+                        } else {
+                            this.library_tab = LibraryTab::Music;
+                        }
+                        cx.notify();
+                    }))
+                    .child(icon_text(MusicIcon::ChevronLeft, 20.0)),
+            )
+        })
         .child(
-            h_flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(10.0))
-                .when(in_detail, |d| {
-                    d.child(
-                        div()
-                            .id("library-back")
-                            .size(px(32.0))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_color(dynamic_subtitle(is_light))
-                            .hover(move |s| {
-                                s.bg(dynamic_row_hover(is_light))
-                                    .text_color(dynamic_text(is_light))
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.library_detail.is_some() {
-                                    this.library_detail = None;
-                                } else {
-                                    this.library_tab = LibraryTab::Music;
-                                }
-                                cx.notify();
-                            }))
-                            .child(icon_text(MusicIcon::ChevronLeft, 20.0)),
-                    )
-                })
-                .child(
-                    div()
-                        .text_2xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(dynamic_text(is_light))
-                        .child(title),
-                ),
-        )
+            div()
+                .min_w_0()
+                .truncate()
+                .text_2xl()
+                .font_weight(FontWeight::BOLD)
+                .text_color(dynamic_text(is_light))
+                .child(title),
+        );
+
+    let toolbar = h_flex()
+        .min_w_0()
+        .items_center()
+        .justify_end()
+        .gap(px(TOOLBAR_GAP))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .justify_center()
-                .child(div().w_full().max_w(px(470.0)).child(search_bar(model))),
+                .max_w(px(470.0))
+                .child(search_field(&model.library_search, window, cx)),
         )
-        .child(
-            h_flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(10.0))
-                .child(picker_button(
-                    "library-media-picker",
-                    &media_filter_label(model),
-                    MEDIA_BUTTON_WIDTH,
-                    model.media_menu_open,
-                    is_light,
-                    field,
-                    cx.listener(|this, _, _, cx| {
-                        this.media_menu_open = !this.media_menu_open;
-                        this.sort_menu_open = false;
-                        cx.notify();
-                    }),
-                ))
-                .child(picker_button(
-                    "library-sort-picker",
-                    model.sort_mode.label(),
-                    SORT_BUTTON_WIDTH,
-                    model.sort_menu_open,
-                    is_light,
-                    field,
-                    cx.listener(|this, _, _, cx| {
-                        this.sort_menu_open = !this.sort_menu_open;
-                        this.media_menu_open = false;
-                        cx.notify();
-                    }),
-                ))
-                .child(
-                    div()
-                        .id("library-rescan")
-                        .size(px(36.0))
-                        .rounded_lg()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_color(if model.scanning {
-                            red()
-                        } else {
-                            dynamic_subtitle(is_light)
-                        })
-                        .hover(move |s| {
-                            s.bg(dynamic_row_hover(is_light))
-                                .text_color(dynamic_text(is_light))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.rescan(cx)))
-                        .child(icon_text(MusicIcon::RefreshCw, 18.0)),
-                ),
-        )
-}
+        .child(picker_button(
+            Picker {
+                id: "library-media-picker",
+                role: "Filter",
+                icon: MusicIcon::ListFilter,
+                label: media_filter_label(model),
+                width: MEDIA_PICKER_WIDTH,
+                active: filtered,
+                open: model.media_menu_open,
+            },
+            layout.icon_pickers,
+            cx.listener(|this, _, _, cx| {
+                this.media_menu_open = !this.media_menu_open;
+                this.sort_menu_open = false;
+                cx.notify();
+            }),
+            is_light,
+            cx,
+        ))
+        .child(picker_button(
+            Picker {
+                id: "library-sort-picker",
+                role: "Sort",
+                icon: MusicIcon::ArrowUpDown,
+                label: model.sort_mode.label().to_string(),
+                width: SORT_PICKER_WIDTH,
+                active: false,
+                open: model.sort_menu_open,
+            },
+            layout.icon_pickers,
+            cx.listener(|this, _, _, cx| {
+                this.sort_menu_open = !this.sort_menu_open;
+                this.media_menu_open = false;
+                cx.notify();
+            }),
+            is_light,
+            cx,
+        ))
+        .child(rescan_button(model.scanning, cx));
 
-pub fn search_bar(model: &NoirPlayerModel) -> Div {
-    div().w_full().child(
-        Input::new(&model.library_search)
-            .prefix(icon_text(MusicIcon::Search, 16.0))
-            .cleanable(true)
-            .h(px(38.0))
-            .rounded_lg(),
-    )
+    if layout.stacked {
+        v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .h(px(STACKED_HEADER_HEIGHT))
+            .px(px(CONTENT_PADDING))
+            .gap(px(TOOLBAR_GAP))
+            .justify_center()
+            .child(heading)
+            .child(toolbar.w_full())
+    } else {
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .h(px(HEADER_HEIGHT))
+            .px(px(CONTENT_PADDING))
+            .gap(px(16.0))
+            .items_center()
+            .child(heading.flex_shrink_0().max_w(px(280.0)))
+            .child(toolbar.flex_1())
+    }
 }
 
 fn media_filter_label(model: &NoirPlayerModel) -> String {
@@ -249,67 +299,86 @@ fn media_filter_label(model: &NoirPlayerModel) -> String {
     }
 }
 
-/// Surface shared by the search field and the pickers beside it, so the
-/// header reads as one row of controls.
-#[derive(Clone, Copy)]
-struct FieldStyle {
-    background: Hsla,
-    border: Hsla,
-}
-
-impl FieldStyle {
-    fn of(cx: &App) -> Self {
-        Self {
-            background: cx.theme().input_background(),
-            border: cx.theme().input,
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn picker_button(
+/// One of the header's dropdown triggers.
+struct Picker {
     id: &'static str,
-    label: &str,
+    /// What the picker does, for its tooltip and screen readers.
+    role: &'static str,
+    icon: MusicIcon,
+    label: String,
     width: f32,
+    /// Whether the choice differs from the default.
+    active: bool,
     open: bool,
-    is_light: bool,
-    field: FieldStyle,
-    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .w(px(width))
-        .h(px(38.0))
-        .px(px(12.0))
-        .items_center()
-        .justify_between()
-        .rounded_lg()
-        .cursor_pointer()
-        .border_1()
-        .border_color(if open { red_a(0.6) } else { field.border })
-        .bg(field.background)
-        .text_color(dynamic_text(is_light))
-        .hover(move |s| s.border_color(red_a(0.45)))
-        .on_click(handler)
-        .child(
-            div()
-                .text_sm()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(label.to_string()),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_color(dynamic_muted(is_light))
-                .child(icon_text(MusicIcon::ChevronDown, 16.0)),
-        )
 }
 
-fn menu_panel(right: f32, is_light: bool) -> Div {
+fn picker_button(
+    picker: Picker,
+    icon_only: bool,
+    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    is_light: bool,
+    cx: &App,
+) -> Button {
+    let description = SharedString::from(format!("{}: {}", picker.role, picker.label));
+    let button = Button::new(picker.id)
+        // The pickers were never tab stops.
+        .tab_stop(false)
+        .accessibility_label(description.clone())
+        .on_click(handler);
+    let button = if icon_only {
+        button
+            .icon(picker.icon)
+            .tooltip(description)
+            .w(px(PILL_HEIGHT))
+    } else {
+        button.w(px(picker.width)).px(px(12.0)).child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .when(picker.active, |d| d.text_color(red()))
+                        .child(icon_text(picker.icon, 18.0)),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(picker.label))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(dynamic_muted(is_light))
+                        .child(icon_text(MusicIcon::ChevronDown, 16.0)),
+                ),
+        )
+    };
+    let tone = if picker.active {
+        PillTone::Selected
+    } else {
+        PillTone::Outline
+    };
+    pill(button, tone, false, cx).when(picker.open, |b| b.border_color(red_a(0.70)))
+}
+
+fn rescan_button(scanning: bool, cx: &mut Context<NoirPlayerModel>) -> Button {
+    let label = if scanning {
+        "Scanning music folders..."
+    } else {
+        "Rescan library"
+    };
+    let button = Button::new("library-rescan")
+        .icon(MusicIcon::RefreshCw)
+        .tab_stop(false)
+        .tooltip(label)
+        .accessibility_label(label)
+        .w(px(PILL_HEIGHT))
+        .on_click(cx.listener(|this, _, _, cx| this.rescan(cx)));
+    pill(button, PillTone::Outline, false, cx).when(scanning, |b| b.text_color(red()))
+}
+
+fn menu_panel(top: f32, right: f32, is_light: bool) -> Div {
     v_flex()
         .absolute()
-        .top(px(70.0))
+        .top(px(top))
         .right(px(right))
         .w(px(220.0))
         .p(px(6.0))
@@ -358,23 +427,35 @@ fn menu_item(
         .when(selected, |d| d.child(icon_text(MusicIcon::Check, 14.0)))
 }
 
-fn sort_menu(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPlayerModel>) -> Div {
+fn sort_menu(
+    model: &NoirPlayerModel,
+    layout: HeaderLayout,
+    is_light: bool,
+    cx: &mut Context<NoirPlayerModel>,
+) -> Div {
     let active = model.sort_mode;
-    menu_panel(CONTENT_PADDING, is_light).children(SortMode::ALL.map(|mode| {
-        menu_item(
-            SharedString::from(format!("sort-{mode:?}")),
-            mode.label().to_string(),
-            mode == active,
-            is_light,
-            cx.listener(move |this, _, _, cx| this.set_sort_mode(mode, cx)),
-        )
-    }))
+    menu_panel(layout.menu_top(), layout.sort_menu_right(), is_light).children(SortMode::ALL.map(
+        |mode| {
+            menu_item(
+                SharedString::from(format!("sort-{mode:?}")),
+                mode.label().to_string(),
+                mode == active,
+                is_light,
+                cx.listener(move |this, _, _, cx| this.set_sort_mode(mode, cx)),
+            )
+        },
+    ))
 }
 
-fn media_menu(model: &NoirPlayerModel, is_light: bool, cx: &mut Context<NoirPlayerModel>) -> Div {
+fn media_menu(
+    model: &NoirPlayerModel,
+    layout: HeaderLayout,
+    is_light: bool,
+    cx: &mut Context<NoirPlayerModel>,
+) -> Div {
     let selected = model.selected_folder_filter.clone();
     let folders = model.effective_music_folders();
-    menu_panel(CONTENT_PADDING + SORT_BUTTON_WIDTH + 10.0, is_light)
+    menu_panel(layout.menu_top(), layout.media_menu_right(), is_light)
         .child(menu_item(
             "media-all",
             format!("All Media ({})", model.tracks.len()),

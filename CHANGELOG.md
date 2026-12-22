@@ -26,6 +26,10 @@ Version 2.7.1 lets you cancel a Discover song from its row.
 - **New Buttons**: Discover's buttons are now rounded pills with icons, and
   Play fills red. In a narrow window they shrink to icons. Buttons for
   playlists and error messages match.
+- **Search and Filters**: The Library toolbar and the other page search boxes
+  are now rounded to match the buttons, with a red edge while you type. The
+  folder filter and sort menus have icons, the filter stays highlighted while
+  a folder is chosen, and in a narrow window the toolbar rearranges to fit.
 
 ## [2.7.0]
 

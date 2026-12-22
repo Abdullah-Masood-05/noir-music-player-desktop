@@ -8,12 +8,10 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::app::{Collection, NoirPlayerModel};
-use crate::views::library::{
-    empty_state, search_bar, virtual_song_list, virtual_song_section, TrailingRows,
-};
+use crate::views::library::{empty_state, virtual_song_list, virtual_song_section, TrailingRows};
 use crate::views::ui::{
     dynamic_border, dynamic_muted, dynamic_row_hover, dynamic_subtitle, dynamic_text, icon_text,
-    pill, red, red_a, smooth_scroll, tab_transition, top_fade, PillTone,
+    pill, red, red_a, search_field, smooth_scroll, tab_transition, top_fade, PillTone,
 };
 
 const CONTENT_PADDING: f32 = 24.0;
@@ -42,7 +40,7 @@ pub fn render_playlists(
                 .min_h_0()
                 .w_full()
                 .relative()
-                .child(header(model, detail.clone(), is_light, cx))
+                .child(header(model, detail.clone(), window, is_light, cx))
                 .child(tab_transition(format!("playlist-body-{detail:?}"), body)),
         )
 }
@@ -50,6 +48,7 @@ pub fn render_playlists(
 fn header(
     model: &NoirPlayerModel,
     detail: Option<String>,
+    window: &Window,
     is_light: bool,
     cx: &mut Context<NoirPlayerModel>,
 ) -> Div {
@@ -98,12 +97,13 @@ fn header(
                 ),
         )
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .justify_center()
-                .child(div().w_full().max_w(px(470.0)).child(search_bar(model))),
+            div().flex_1().min_w_0().flex().justify_center().child(
+                div().w_full().max_w(px(470.0)).child(search_field(
+                    &model.library_search,
+                    window,
+                    cx,
+                )),
+            ),
         )
         .child(pill(
             Button::new("new-playlist")

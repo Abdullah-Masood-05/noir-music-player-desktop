@@ -2809,7 +2809,9 @@ impl Render for NoirPlayerModel {
                 d.child(crate::views::equalizer::render_equalizer_modal(self, cx))
             })
             .when(self.settings_open, |d| {
-                d.child(crate::views::settings::render_settings_modal(self, cx))
+                d.child(crate::views::settings::render_settings_modal(
+                    self, window, cx,
+                ))
             })
             .when(self.update_dialog_open, |d| {
                 d.child(crate::views::update::render_update_modal(self, cx))
