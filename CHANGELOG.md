@@ -16,7 +16,7 @@ Release notes are scoped to the version in `Cargo.toml`. A section here does not
 > restoring a file Windows Security removed, and adding exclusions for Noir
 > Player's folders.
 
-Version 2.7.1 lets you cancel a Discover song from its row.
+Version 2.7.1 lets you cancel a Discover song from its row, and gives buttons and search a new look.
 
 ### Improvements
 
