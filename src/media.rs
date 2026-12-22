@@ -362,6 +362,24 @@ impl Drop for TemporaryAudio {
     }
 }
 
+/// One job's yt-dlp working folder, removed with everything in it.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // A just-killed process can hold its files open for a moment on
+        // Windows. Jobs are dropped on a background thread, so waiting is fine.
+        for _ in 0..20 {
+            match fs::remove_dir_all(&self.0) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                _ => break,
+            }
+        }
+    }
+}
+
 fn audio_filename(title: &str, artist: &str) -> String {
     let clean = |value: &str| {
         let value: String = value
@@ -622,12 +640,6 @@ fn fetch_with_ytdlp(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &impl Fn(&str),
 ) -> Result<()> {
-    struct Scratch(PathBuf);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
     let scratch = Scratch(folder.join(format!(
         ".noir-dl-{}-{}",
         std::process::id(),
@@ -2326,6 +2338,25 @@ mod tests {
         assert!(!partial_path.exists());
         assert_eq!(fs::read(first).unwrap(), b"prepared bytes");
         assert_eq!(fs::read(second).unwrap(), b"prepared bytes");
+    }
+
+    #[test]
+    fn partial_cleanup_is_limited_to_the_jobs_own_files() {
+        let temp = TempDir::new();
+        let finished = temp.0.join("Artist - Song.m4a");
+        fs::write(&finished, b"done").unwrap();
+        let [mine, other] = [".noir-dl-1", ".noir-dl-2"].map(|name| {
+            let folder = temp.0.join(name);
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join("audio.webm"), b"half").unwrap();
+            folder
+        });
+
+        drop(Scratch(mine.clone()));
+
+        assert!(!mine.exists());
+        assert!(other.join("audio.webm").exists());
+        assert!(finished.exists());
     }
 
     #[test]

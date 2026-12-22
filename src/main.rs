@@ -5,6 +5,7 @@ mod app;
 mod config;
 mod crash;
 mod discover_art;
+mod discover_job;
 mod handoff;
 mod library_cache;
 mod lyrics;

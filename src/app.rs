@@ -9,6 +9,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use crate::discover_job::DiscoverJobs;
 use crate::library_cache::LibraryCache;
 use crate::media::{self, MediaPlayer, Track};
 use crate::views::{discover, library, player, playlists};
@@ -219,20 +220,6 @@ impl Drop for UpdateJob {
     }
 }
 
-struct DiscoverAudioJob {
-    request: u64,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    progress: std::sync::Arc<std::sync::Mutex<String>>,
-    preparing: bool,
-}
-
-impl Drop for DiscoverAudioJob {
-    fn drop(&mut self) {
-        self.cancel
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
 /// How long the volume readout stays up after the last change, and so also how
 /// long the volume waits to be written.
 const VOLUME_HUD_DURATION: Duration = Duration::from_millis(1500);
@@ -299,8 +286,7 @@ pub struct NoirPlayerModel {
     titlebar_light: Option<bool>,
     pub discover_audio_status: Option<String>,
     pub discover_audio_error: Option<String>,
-    discover_audio_request: u64,
-    discover_audio_job: Option<DiscoverAudioJob>,
+    pub discover_jobs: DiscoverJobs,
     discover_cached: Vec<media::PreparedAudio>,
     discover_downloads: Vec<Track>,
     /// Thumbnails for the listed Discover songs.
@@ -488,8 +474,7 @@ impl NoirPlayerModel {
             titlebar_light: None,
             discover_audio_status: None,
             discover_audio_error: None,
-            discover_audio_request: 0,
-            discover_audio_job: None,
+            discover_jobs: Default::default(),
             discover_cached: Vec::new(),
             discover_downloads: Vec::new(),
             discover_art: Default::default(),
@@ -609,7 +594,7 @@ impl NoirPlayerModel {
     }
 
     pub fn discover_audio_busy(&self) -> bool {
-        self.discover_audio_job.is_some()
+        self.discover_jobs.current().is_some()
     }
 
     /// Asks GitHub for a newer release. A `manual` check comes from Check Now
@@ -848,8 +833,7 @@ impl NoirPlayerModel {
     }
 
     pub fn cancel_discover_audio(&mut self, cx: &mut Context<Self>) {
-        if self.discover_audio_job.take().is_some() {
-            self.discover_audio_request = self.discover_audio_request.wrapping_add(1);
+        if self.discover_jobs.cancel() {
             self.discover_audio_status = Some("Audio request cancelled.".into());
         }
         cx.notify();
@@ -857,8 +841,8 @@ impl NoirPlayerModel {
 
     fn cancel_preparing_audio(&mut self, cx: &mut Context<Self>) {
         if self
-            .discover_audio_job
-            .as_ref()
+            .discover_jobs
+            .current()
             .is_some_and(|job| job.preparing)
         {
             self.cancel_discover_audio(cx);
@@ -890,16 +874,7 @@ impl NoirPlayerModel {
             }
         }
         self.cancel_discover_audio(cx);
-        self.discover_audio_request = self.discover_audio_request.wrapping_add(1);
-        let request = self.discover_audio_request;
-        let progress = std::sync::Arc::new(std::sync::Mutex::new("Starting...".to_owned()));
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.discover_audio_job = Some(DiscoverAudioJob {
-            request,
-            cancel: cancel.clone(),
-            progress: progress.clone(),
-            preparing: !download,
-        });
+        let (request, cancel, progress) = self.discover_jobs.start(&source, !download);
         self.discover_audio_error = None;
         self.discover_audio_status = Some(if download {
             format!("Downloading {} — {}...", source.name, source.artist)
@@ -942,15 +917,9 @@ impl NoirPlayerModel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.discover_audio_request != request
-                    || !this
-                        .discover_audio_job
-                        .as_ref()
-                        .is_some_and(|job| job.request == request)
-                {
+                if !this.discover_jobs.finish(request) {
                     return;
                 }
-                this.discover_audio_job = None;
                 match result {
                     Ok(mut prepared) => {
                         let path = prepared.track.path.clone();
@@ -2175,7 +2144,7 @@ impl NoirPlayerModel {
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         let mut dirty = false;
 
-        if let Some(job) = &self.discover_audio_job {
+        if let Some(job) = self.discover_jobs.current() {
             if let Ok(progress) = job.progress.lock() {
                 let next = progress.clone();
                 if self.discover_audio_status.as_deref() != Some(next.as_str()) {

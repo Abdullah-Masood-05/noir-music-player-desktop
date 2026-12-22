@@ -291,6 +291,8 @@ fn run(
     cancel: &AtomicBool,
     on_line: &mut dyn FnMut(&str) -> Line,
 ) -> Result<Run> {
+    // A cancelled job starts nothing new, not even a retry.
+    crate::api::check_cancel(cancel)?;
     let mut command = Command::new(exe);
     command
         .args(args)
@@ -1408,6 +1410,66 @@ mod tests {
         );
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(8));
+    }
+
+    #[test]
+    fn a_cancelled_run_starts_no_process() {
+        let cancel = AtomicBool::new(true);
+        let missing = Path::new("noir-no-such-program");
+        let error = run(missing, &[], SEARCH_TIMEOUT, &cancel, &mut |_| Line::Keep)
+            .err()
+            .expect("a cancelled run fails");
+        assert_eq!(error.to_string(), "Audio request cancelled.");
+    }
+
+    /// Cancels a script whose child process would write `survived` a few
+    /// seconds later, standing in for yt-dlp and the FFmpeg it starts.
+    #[test]
+    fn cancelling_kills_the_process_and_its_children() {
+        let dir = live_dir("kill-tree");
+        let started = dir.join("started");
+        let survived = dir.join("survived");
+        #[cfg(windows)]
+        let (exe, args) = {
+            std::fs::write(
+                dir.join("inner.bat"),
+                "echo s>\"%~dp0started\"\r\nping -n 4 127.0.0.1 >nul\r\necho x>\"%~dp0survived\"\r\n",
+            )
+            .unwrap();
+            std::fs::write(dir.join("outer.bat"), "cmd /c \"%~dp0inner.bat\"\r\n").unwrap();
+            let outer = dir.join("outer.bat").to_string_lossy().into_owned();
+            (PathBuf::from("cmd"), vec!["/c".to_owned(), outer])
+        };
+        #[cfg(unix)]
+        let (exe, args) = (
+            PathBuf::from("sh"),
+            vec![
+                "-c".to_owned(),
+                r#"(: > "$0/started"; sleep 3; : > "$0/survived") & wait"#.to_owned(),
+                dir.to_string_lossy().into_owned(),
+            ],
+        );
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let marker = started.clone();
+        let canceller = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !marker.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            flag.store(true, Ordering::Relaxed);
+        });
+        let result = run(&exe, &args, Duration::from_secs(60), &cancel, &mut |_| {
+            Line::Keep
+        });
+        canceller.join().unwrap();
+
+        assert!(result.is_err());
+        assert!(started.exists(), "the child never started");
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(!survived.exists(), "the child outlived the cancel");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

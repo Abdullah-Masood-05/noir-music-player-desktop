@@ -2,6 +2,14 @@
 
 Release notes are scoped to the version in `Cargo.toml`. A section here does not establish that its artifacts have been built, tested or published.
 
+## [Unreleased]
+
+### Improvements
+
+- **Cancel in Discover**: A song that is loading or downloading now has a
+  Cancel button on its row. Cancelling stops the work, clears the unfinished
+  files and leaves whatever you're playing alone.
+
 ## [2.7.0]
 
 > [!CAUTION]

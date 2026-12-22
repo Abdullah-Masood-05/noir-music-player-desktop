@@ -93,6 +93,16 @@ pub fn render_discover(model: &mut NoirPlayerModel, cx: &mut Context<NoirPlayerM
                                     .child(track.artist.clone()),
                             ),
                     )
+                    .when(model.discover_jobs.is_for(track), |row| {
+                        row.child(
+                            Button::new(format!("discover-cancel-{i}"))
+                                .icon(MusicIcon::X)
+                                .tooltip("Cancel")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.cancel_discover_audio(cx)),
+                                ),
+                        )
+                    })
                     .child(
                         Button::new(format!("discover-play-{i}"))
                             .label("Play")
