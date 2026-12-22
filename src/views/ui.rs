@@ -1,7 +1,9 @@
 use std::time::Duration;
 
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::scroll::ScrollbarMode;
-use gpui_kit::component::{h_flex, Theme, ThemeMode};
+use gpui_kit::component::{h_flex, ActiveTheme, Disableable, Sizable, Theme, ThemeMode};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 #[path = "motion.rs"]
@@ -341,6 +343,143 @@ pub fn icon_text(kind: gpui_kit::assets::IconName, size: f32) -> Div {
         .items_center()
         .justify_center()
         .child(icon(kind).size(px(size * 0.66)))
+}
+
+/// Height of a pill button, and the width of an icon-only one.
+pub const PILL_HEIGHT: f32 = 36.0;
+
+/// How much a pill button asks for attention.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PillTone {
+    /// An outlined action.
+    Outline,
+    /// A secondary action, such as leaving for a website.
+    Quiet,
+    /// The choice that is currently showing.
+    Selected,
+    /// Filled red: hovered, or the job that is running.
+    Filled,
+}
+
+/// Gives a button the app's pill look. `disabled` must match the button's own
+/// disabled state: it keeps the label dimmed but readable. Padding is left to
+/// the caller, so an icon-only button stays a true circle.
+pub fn pill(button: Button, tone: PillTone, disabled: bool, cx: &App) -> Button {
+    let is_light = matches!(cx.theme().mode, ThemeMode::Light);
+    let ink = |alpha: f32| {
+        if is_light {
+            hsla(0.0, 0.0, 0.0, alpha)
+        } else {
+            white(alpha)
+        }
+    };
+    let (line, hover, pressed, text) = match tone {
+        PillTone::Outline => (ink(0.18), ink(0.07), ink(0.13), dynamic_text(is_light)),
+        PillTone::Quiet => (ink(0.10), ink(0.06), ink(0.11), dynamic_subtitle(is_light)),
+        PillTone::Selected => (
+            red_a(0.70),
+            red_a(0.22),
+            red_a(0.30),
+            dynamic_text(is_light),
+        ),
+        PillTone::Filled => (red(), red(), rgb(0xC62828).into(), white(1.0)),
+    };
+    let text = match tone {
+        PillTone::Filled => text,
+        _ if disabled => ink(0.38),
+        _ => text,
+    };
+    let style = ButtonCustomVariant::new(cx)
+        .color(line)
+        .foreground(text)
+        .hover(hover)
+        .active(pressed);
+    button
+        .custom(style)
+        // Small is the size whose label is `text_sm`, like the song titles.
+        // Button sets it on its content, so `text_sm` here would be ignored.
+        .small()
+        .rounded(px(PILL_HEIGHT / 2.0))
+        .h(px(PILL_HEIGHT))
+        .font_weight(FontWeight::MEDIUM)
+        .border_1()
+        .border_color(line)
+        .text_color(text)
+        .map(|button| match tone {
+            PillTone::Selected => button.bg(red_a(0.14)),
+            PillTone::Filled => button.bg(red()),
+            _ => button,
+        })
+}
+
+/// An outlined pill that fills red under the pointer, and stays filled while
+/// `running`. The hover is tracked here because a button's own hover style
+/// cannot turn its label and icon white.
+#[derive(IntoElement)]
+pub struct AccentPill {
+    id: ElementId,
+    button: Button,
+    disabled: bool,
+    running: bool,
+}
+
+impl AccentPill {
+    /// `button` carries the content and handlers; `id` keys the hover state.
+    pub fn new(id: impl Into<ElementId>, button: Button) -> Self {
+        Self {
+            id: id.into(),
+            button,
+            disabled: false,
+            running: false,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn running(mut self, running: bool) -> Self {
+        self.running = running;
+        self
+    }
+}
+
+impl RenderOnce for AccentPill {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let hovered = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
+        let tone = if self.running || (*hovered.read(cx) && !self.disabled) {
+            PillTone::Filled
+        } else {
+            PillTone::Outline
+        };
+        // The wrapper tracks the pointer: a button with a tooltip already has
+        // its one hover listener, and reports none while disabled.
+        div()
+            .id(self.id)
+            .flex_shrink_0()
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                })
+            })
+            .child(pill(self.button, tone, self.disabled, cx).disabled(self.disabled))
+    }
+}
+
+/// The YouTube mark, in its red.
+pub fn youtube_mark() -> gpui_kit::component::Icon {
+    gpui_kit::component::Icon::default()
+        .data(include_bytes!("icons/youtube.svg"))
+        .text_color(rgb(0xFF0033))
+}
+
+/// The Last.fm mark, in its red.
+pub fn lastfm_mark() -> gpui_kit::component::Icon {
+    gpui_kit::component::Icon::default()
+        .data(include_bytes!("icons/lastfm.svg"))
+        .text_color(rgb(0xE31B23))
 }
 
 /// Renders a cover that was decoded and scaled at scan time. Passing an

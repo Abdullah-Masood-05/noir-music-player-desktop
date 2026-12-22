@@ -8,10 +8,49 @@ use gpui_kit::*;
 use crate::app::NoirPlayerModel;
 use crate::views::ui::{
     dynamic_border, dynamic_subtitle, dynamic_surface, dynamic_text, icon_text, img_from_image,
-    red, red_a, top_fade,
+    lastfm_mark, pill, red, red_a, top_fade, youtube_mark, AccentPill, PillTone, PILL_HEIGHT,
 };
+use crate::widgets::queue_panel::{QUEUE_HANDLE_WIDTH, QUEUE_WIDTH};
+use crate::widgets::sidebar::SIDEBAR_WIDTH;
 
-pub fn render_discover(model: &mut NoirPlayerModel, cx: &mut Context<NoirPlayerModel>) -> Div {
+/// Width of the "Open on …" pill, the longest of a row's actions.
+const LINK_WIDTH: f32 = 188.0;
+/// Below this pane width the row actions show their icons only, which leaves
+/// the song title room.
+const COMPACT_BELOW: f32 = 750.0;
+
+/// An action with an icon and label, or in a narrow pane the icon with the
+/// label as its tooltip.
+fn row_button(
+    id: String,
+    icon: impl Into<Icon>,
+    label: &'static str,
+    width: f32,
+    compact: bool,
+) -> Button {
+    let button = Button::new(id).icon(icon.into());
+    if compact {
+        button
+            .tooltip(label)
+            .accessibility_label(label)
+            .w(px(PILL_HEIGHT))
+    } else {
+        button.label(label).w(px(width))
+    }
+}
+
+pub fn render_discover(
+    model: &mut NoirPlayerModel,
+    window: &Window,
+    cx: &mut Context<NoirPlayerModel>,
+) -> Div {
+    let queue_width = if model.queue_open {
+        QUEUE_WIDTH
+    } else {
+        QUEUE_HANDLE_WIDTH
+    };
+    let pane_width = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - queue_width;
+    let compact = pane_width < COMPACT_BELOW;
     let is_light = matches!(cx.theme().mode, gpui_kit::component::ThemeMode::Light);
     let query = model.discover_search.read(cx).value();
     // Fallback: row ✕ is gone when the list isn't showing the running job's track, so the banner keeps a Cancel.
@@ -90,63 +129,115 @@ pub fn render_discover(model: &mut NoirPlayerModel, cx: &mut Context<NoirPlayerM
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(dynamic_text(is_light))
-                                    .text_ellipsis()
+                                    .truncate()
                                     .child(track.name.clone()),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(dynamic_subtitle(is_light))
-                                    .text_ellipsis()
+                                    .truncate()
                                     .child(track.artist.clone()),
                             ),
                     )
                     .when(model.discover_jobs.is_for(track), |row| {
-                        row.child(
+                        row.child(pill(
                             Button::new(format!("discover-cancel-{i}"))
                                 .icon(MusicIcon::X)
                                 .tooltip("Cancel")
+                                .w(px(PILL_HEIGHT))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.cancel_discover_audio(cx)),
                                 ),
-                        )
+                            PillTone::Outline,
+                            false,
+                            cx,
+                        ))
                     })
                     .child(
-                        Button::new(format!("discover-play-{i}"))
-                            .label("Play")
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.discover_audio(play.clone(), false, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(format!("discover-download-{i}"))
-                            .label("Download")
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.discover_audio(download.clone(), true, cx);
-                            })),
-                    )
-                    .when_some(track.youtube_url(), |row, url| {
-                        row.child(
-                            Button::new(format!("discover-open-{i}"))
-                                .label("Open on YouTube")
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        )
-                    })
-                    .when_some(
-                        track.url.clone().filter(|_| track.youtube_id().is_none()),
-                        |row, url| {
-                            row.child(
-                                Button::new(format!("discover-open-{i}"))
-                                    .label("Open on Last.fm")
-                                    .on_click(move |_, _, cx| {
-                                        if crate::api::safe_track_url(&url) {
-                                            cx.open_url(&url);
-                                        }
-                                    }),
+                        // Fixed widths keep the actions in columns down the list.
+                        h_flex()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                AccentPill::new(
+                                    ("discover-play-hover", i),
+                                    row_button(
+                                        format!("discover-play-{i}"),
+                                        MusicIcon::Play,
+                                        "Play",
+                                        88.0,
+                                        compact,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.discover_audio(play.clone(), false, cx);
+                                        },
+                                    )),
+                                )
+                                .disabled(busy)
+                                .running(model.discover_jobs.is_for(track)),
                             )
-                        },
+                            .child(pill(
+                                row_button(
+                                    format!("discover-download-{i}"),
+                                    MusicIcon::Download,
+                                    "Download",
+                                    138.0,
+                                    compact,
+                                )
+                                .disabled(busy)
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.discover_audio(download.clone(), true, cx);
+                                    },
+                                )),
+                                PillTone::Outline,
+                                busy,
+                                cx,
+                            ))
+                            .child(
+                                // An empty slot keeps the columns when a song has no link.
+                                div()
+                                    .w(px(if compact { PILL_HEIGHT } else { LINK_WIDTH }))
+                                    .when_some(track.youtube_url(), |slot, url| {
+                                        slot.child(pill(
+                                            row_button(
+                                                format!("discover-open-{i}"),
+                                                youtube_mark(),
+                                                "Open on YouTube",
+                                                LINK_WIDTH,
+                                                compact,
+                                            )
+                                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                                            PillTone::Quiet,
+                                            false,
+                                            cx,
+                                        ))
+                                    })
+                                    .when_some(
+                                        track.url.clone().filter(|_| track.youtube_id().is_none()),
+                                        |slot, url| {
+                                            slot.child(pill(
+                                                row_button(
+                                                    format!("discover-open-{i}"),
+                                                    lastfm_mark(),
+                                                    "Open on Last.fm",
+                                                    LINK_WIDTH,
+                                                    compact,
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    if crate::api::safe_track_url(&url) {
+                                                        cx.open_url(&url);
+                                                    }
+                                                }),
+                                                PillTone::Quiet,
+                                                false,
+                                                cx,
+                                            ))
+                                        },
+                                    ),
+                            ),
                     )
             }))
             .into_any_element()
@@ -181,27 +272,55 @@ pub fn render_discover(model: &mut NoirPlayerModel, cx: &mut Context<NoirPlayerM
                         .items_center()
                         .flex_shrink_0()
                         .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&model.discover_search).cleanable(true)),
+                            div().flex_1().min_w_0().child(
+                                Input::new(&model.discover_search)
+                                    .cleanable(true)
+                                    .h(px(PILL_HEIGHT))
+                                    .rounded(px(PILL_HEIGHT / 2.0))
+                                    // Keep the text and the clear button off the curves.
+                                    .pl(px(30.0))
+                                    .suffix(div().w(px(6.0))),
+                            ),
                         )
-                        .child(Button::new("discover-search").label("Search").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.load_discover(
-                                    this.discover_search.read(cx).value().to_string(),
-                                    cx,
-                                );
-                            }),
+                        .child(pill(
+                            row_button(
+                                "discover-search".into(),
+                                MusicIcon::Search,
+                                "Search",
+                                108.0,
+                                compact,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                    this.load_discover(
+                                        this.discover_search.read(cx).value().to_string(),
+                                        cx,
+                                    );
+                                })),
+                            PillTone::Outline,
+                            false,
+                            cx,
                         ))
-                        .child(
-                            Button::new("discover-trending")
-                                .label("Trending")
-                                .on_click(cx.listener(|this, _, window, cx| {
+                        .child(pill(
+                            row_button(
+                                "discover-trending".into(),
+                                MusicIcon::TrendingUp,
+                                "Trending",
+                                124.0,
+                                compact,
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
                                     this.discover_search
                                         .update(cx, |input, cx| input.set_value("", window, cx));
                                     this.load_discover(String::new(), cx);
                                 })),
-                        ),
+                            if query.trim().is_empty() {
+                                PillTone::Selected
+                            } else {
+                                PillTone::Outline
+                            },
+                            false,
+                            cx,
+                        )),
                 )
                 .child(
                     div()
@@ -237,13 +356,18 @@ pub fn render_discover(model: &mut NoirPlayerModel, cx: &mut Context<NoirPlayerM
                                 .child(status),
                         )
                         .when(show_audio_cancel, |row| {
-                            row.child(
+                            row.child(pill(
                                 Button::new("discover-cancel-audio")
+                                    .icon(MusicIcon::X)
                                     .label("Cancel")
+                                    .px_4()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cancel_discover_audio(cx)
                                     })),
-                            )
+                                PillTone::Outline,
+                                false,
+                                cx,
+                            ))
                         })
                 }))
                 .children(model.discover_audio_error.clone().map(|error| {

@@ -13,7 +13,7 @@ use crate::views::library::{
 };
 use crate::views::ui::{
     dynamic_border, dynamic_muted, dynamic_row_hover, dynamic_subtitle, dynamic_text, icon_text,
-    red, red_a, smooth_scroll, tab_transition, top_fade,
+    pill, red, red_a, smooth_scroll, tab_transition, top_fade, PillTone,
 };
 
 const CONTENT_PADDING: f32 = 24.0;
@@ -105,11 +105,18 @@ fn header(
                 .justify_center()
                 .child(div().w_full().max_w(px(470.0)).child(search_bar(model))),
         )
-        .child(
-            Button::new("new-playlist").label("New playlist").on_click(
-                cx.listener(|this, _, window, cx| this.create_playlist_dialog(window, cx)),
-            ),
-        )
+        .child(pill(
+            Button::new("new-playlist")
+                .icon(MusicIcon::Plus)
+                .label("New playlist")
+                .px_4()
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.create_playlist_dialog(window, cx)),
+                ),
+            PillTone::Outline,
+            false,
+            cx,
+        ))
 }
 
 fn playlist_grid(
@@ -344,14 +351,20 @@ fn missing_row(
                 .child(
                     // Keyed by the path, not the row position, so the id
                     // follows the file when rows above it are removed.
-                    Button::new(SharedString::from(format!(
-                        "remove-missing-{}",
-                        path.display()
-                    )))
-                    .label("Remove")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.remove_from_playlist(&name, &path, cx);
-                    })),
+                    pill(
+                        Button::new(SharedString::from(format!(
+                            "remove-missing-{}",
+                            path.display()
+                        )))
+                        .label("Remove")
+                        .px_4()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.remove_from_playlist(&name, &path, cx);
+                        })),
+                        PillTone::Outline,
+                        false,
+                        cx,
+                    ),
                 ),
         )
         .into_any_element()

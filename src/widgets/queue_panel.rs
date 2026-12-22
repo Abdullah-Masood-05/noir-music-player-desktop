@@ -14,6 +14,8 @@ use crate::views::ui::{
 };
 
 pub const QUEUE_WIDTH: f32 = 302.0;
+/// Width of the rail left when the queue is collapsed.
+pub const QUEUE_HANDLE_WIDTH: f32 = 46.0;
 /// Every queue row is pinned to this height so the virtual list's fixed
 /// sizes match what is drawn: 8px padding around the three-line text column.
 const QUEUE_ROW_HEIGHT: f32 = 82.0;
@@ -136,7 +138,7 @@ pub fn queue_handle(model: &NoirPlayerModel, cx: &mut Context<NoirPlayerModel>) 
     let queued = model.upcoming_queue().len().saturating_sub(1);
 
     v_flex()
-        .w(px(46.0))
+        .w(px(QUEUE_HANDLE_WIDTH))
         .flex_shrink_0()
         .h_full()
         .items_center()

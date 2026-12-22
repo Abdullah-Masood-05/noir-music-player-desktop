@@ -23,6 +23,9 @@ Version 2.7.1 lets you cancel a Discover song from its row.
 - **Cancel in Discover**: A song that is loading or downloading now has a
   Cancel button on its row. Cancelling stops the work, clears the unfinished
   files and leaves whatever you're playing alone.
+- **New Buttons**: Discover's buttons are now rounded pills with icons, and
+  Play fills red. In a narrow window they shrink to icons. Buttons for
+  playlists and error messages match.
 
 ## [2.7.0]
 

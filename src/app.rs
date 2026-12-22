@@ -2090,7 +2090,7 @@ impl NoirPlayerModel {
                 let path = path.clone();
                 let weak = weak.clone();
                 let error = error.clone();
-                list = list.child(
+                list = list.child(crate::views::ui::pill(
                     Button::new(format!("choose-{name}"))
                         .label(if *contains {
                             format!("{name} (already added)")
@@ -2126,7 +2126,10 @@ impl NoirPlayerModel {
                                 window.close_dialog(cx);
                             }
                         }),
-                );
+                    crate::views::ui::PillTone::Outline,
+                    *contains,
+                    cx,
+                ));
             }
             dialog
                 .title(format!("Add {title} to playlist"))
@@ -2728,7 +2731,9 @@ impl Render for NoirPlayerModel {
                                     ActiveTab::Playlists => {
                                         playlists::render_playlists(self, window, cx)
                                     }
-                                    ActiveTab::Discover => discover::render_discover(self, cx),
+                                    ActiveTab::Discover => {
+                                        discover::render_discover(self, window, cx)
+                                    }
                                     _ => library::render_library(self, window, cx),
                                 },
                             )),
@@ -2780,14 +2785,18 @@ impl Render for NoirPlayerModel {
                             .text_color(crate::views::ui::red())
                             .child(error),
                     )
-                    .child(
+                    .child(crate::views::ui::pill(
                         Button::new("dismiss-error")
                             .label("Dismiss")
+                            .px_4()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.error = None;
                                 cx.notify();
                             })),
-                    )
+                        crate::views::ui::PillTone::Outline,
+                        false,
+                        cx,
+                    ))
             }))
             .when(active_tab != ActiveTab::Player, |d| {
                 d.child(player_bar::player_bar(self, cx))
