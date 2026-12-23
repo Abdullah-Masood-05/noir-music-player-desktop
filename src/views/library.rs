@@ -14,18 +14,20 @@ use crate::app::{Collection, LibraryTab, NoirPlayerModel, SortMode};
 use crate::media::Track;
 use crate::views::ui::motion::{keyed_scroll_handle, scroll_edges, smooth_wheel};
 use crate::views::ui::{
-    dynamic_bg, dynamic_border, dynamic_divider, dynamic_hover, dynamic_muted, dynamic_panel,
-    dynamic_row_hover, dynamic_subtitle, dynamic_text, format_duration, icon_text, img_from_image,
+    dynamic_bg, dynamic_divider, dynamic_hover, dynamic_muted, dynamic_row_hover, dynamic_subtitle,
+    dynamic_text, format_duration, icon_text, img_from_image, menu_divider, menu_panel,
     menu_transition, pane_width, pill, red, red_a, search_field, smooth_scroll, tab_transition,
-    top_fade, waveform, white, PillTone, PILL_HEIGHT,
+    top_fade, waveform, white, MenuItem, PillTone, PILL_HEIGHT,
 };
 
 const CONTENT_PADDING: f32 = 24.0;
-const SORT_PICKER_WIDTH: f32 = 160.0;
+const SORT_PICKER_WIDTH: f32 = 184.0;
 const MEDIA_PICKER_WIDTH: f32 = 170.0;
+const SORT_MENU_WIDTH: f32 = 230.0;
+const MEDIA_MENU_WIDTH: f32 = 240.0;
 const TOOLBAR_GAP: f32 = 8.0;
 /// Below this pane width the pickers shrink to icons.
-const ICON_PICKERS_BELOW: f32 = 820.0;
+const ICON_PICKERS_BELOW: f32 = 840.0;
 /// Below this pane width the toolbar moves under the title.
 const STACKED_HEADER_BELOW: f32 = 600.0;
 const HEADER_HEIGHT: f32 = 78.0;
@@ -375,56 +377,43 @@ fn rescan_button(scanning: bool, cx: &mut Context<NoirPlayerModel>) -> Button {
     pill(button, PillTone::Outline, false, cx).when(scanning, |b| b.text_color(red()))
 }
 
-fn menu_panel(top: f32, right: f32, is_light: bool) -> Div {
+/// Places a picker's menu under the toolbar. It stops short of the bottom of
+/// the pane and scrolls when its entries do not fit.
+fn picker_menu(
+    id: &'static str,
+    layout: HeaderLayout,
+    right: f32,
+    width: f32,
+    is_light: bool,
+    entries: Vec<AnyElement>,
+) -> Div {
     v_flex()
         .absolute()
-        .top(px(top))
+        .top(px(layout.menu_top()))
+        .bottom(px(8.0))
         .right(px(right))
-        .w(px(220.0))
-        .p(px(6.0))
-        .gap(px(2.0))
-        .rounded_xl()
-        .bg(dynamic_panel(is_light))
-        .border_1()
-        .border_color(dynamic_border(is_light))
-        .shadow(vec![BoxShadow::new(
-            px(0.),
-            px(12.),
-            hsla(0.0, 0.0, 0.0, 0.45),
+        .w(px(width))
+        .child(
+            menu_panel(is_light)
+                .id(id)
+                .min_h_0()
+                .overflow_y_scroll()
+                // Keeps the wheel and clicks between rows off the page behind.
+                .occlude()
+                .children(entries),
         )
-        .blur_radius(px(28.0))])
 }
 
-fn menu_item(
-    id: impl Into<ElementId>,
-    label: String,
-    selected: bool,
-    is_light: bool,
-    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .h(px(34.0))
-        .px(px(10.0))
-        .items_center()
-        .justify_between()
-        .rounded_lg()
-        .cursor_pointer()
-        .text_color(if selected {
-            red()
-        } else {
-            dynamic_text(is_light)
-        })
-        .hover(move |s| s.bg(dynamic_row_hover(is_light)))
-        .on_click(handler)
-        .child(
-            div()
-                .text_sm()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(label),
-        )
-        .when(selected, |d| d.child(icon_text(MusicIcon::Check, 14.0)))
+fn sort_icon(mode: SortMode) -> MusicIcon {
+    match mode {
+        SortMode::TitleAsc => MusicIcon::ArrowDownAZ,
+        SortMode::TitleDesc => MusicIcon::ArrowDownZA,
+        SortMode::Artist => MusicIcon::User,
+        SortMode::Album => MusicIcon::Disc3,
+        SortMode::RecentlyAdded => MusicIcon::Calendar,
+        SortMode::Duration => MusicIcon::Clock,
+        SortMode::RecentlyPlayed => MusicIcon::RotateCcwClock,
+    }
 }
 
 fn sort_menu(
@@ -434,56 +423,69 @@ fn sort_menu(
     cx: &mut Context<NoirPlayerModel>,
 ) -> Div {
     let active = model.sort_mode;
-    menu_panel(layout.menu_top(), layout.sort_menu_right(), is_light).children(SortMode::ALL.map(
-        |mode| {
-            menu_item(
+    let entries = SortMode::ALL
+        .map(|mode| {
+            MenuItem::new(
                 SharedString::from(format!("sort-{mode:?}")),
-                mode.label().to_string(),
-                mode == active,
-                is_light,
-                cx.listener(move |this, _, _, cx| this.set_sort_mode(mode, cx)),
+                sort_icon(mode),
+                mode.label(),
             )
-        },
-    ))
+            .selected(mode == active)
+            .on_click(cx.listener(move |this, _, _, cx| this.set_sort_mode(mode, cx)))
+            .into_any_element()
+        })
+        .into();
+    picker_menu(
+        "sort-menu",
+        layout,
+        layout.sort_menu_right(),
+        SORT_MENU_WIDTH,
+        is_light,
+        entries,
+    )
 }
 
 fn media_menu(
-    model: &NoirPlayerModel,
+    model: &mut NoirPlayerModel,
     layout: HeaderLayout,
     is_light: bool,
     cx: &mut Context<NoirPlayerModel>,
 ) -> Div {
     let selected = model.selected_folder_filter.clone();
-    let folders = model.effective_music_folders();
-    menu_panel(layout.menu_top(), layout.media_menu_right(), is_light)
-        .child(menu_item(
-            "media-all",
-            format!("All Media ({})", model.tracks.len()),
-            selected.is_none(),
-            is_light,
-            cx.listener(|this, _, _, cx| this.set_folder_filter(None, cx)),
-        ))
-        .children(folders.into_iter().map(|folder| {
-            let count = model
-                .tracks
-                .iter()
-                .filter(|track| track.path.starts_with(&folder))
-                .count();
-            let name = folder
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("Folder")
-                .to_string();
-            let is_selected = selected.as_ref() == Some(&folder);
-            let target = folder.clone();
-            menu_item(
-                SharedString::from(format!("media-folder-{}", folder.display())),
-                format!("{name} ({count})"),
-                is_selected,
-                is_light,
-                cx.listener(move |this, _, _, cx| this.set_folder_filter(Some(target.clone()), cx)),
-            )
-        }))
+    let mut entries = vec![
+        MenuItem::new("media-all", MusicIcon::Music, "All Media")
+            .selected(selected.is_none())
+            .on_click(cx.listener(|this, _, _, cx| this.set_folder_filter(None, cx)))
+            .into_any_element(),
+        menu_divider(is_light).into_any_element(),
+    ];
+    entries.extend(model.folder_counts().iter().map(|(folder, count)| {
+        let name = folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Folder")
+            .to_string();
+        let target = folder.clone();
+        MenuItem::new(
+            SharedString::from(format!("media-folder-{}", folder.display())),
+            MusicIcon::Folder,
+            name,
+        )
+        .trailing(format!("({count})"))
+        .selected(selected.as_ref() == Some(folder))
+        .on_click(
+            cx.listener(move |this, _, _, cx| this.set_folder_filter(Some(target.clone()), cx)),
+        )
+        .into_any_element()
+    }));
+    picker_menu(
+        "media-menu",
+        layout,
+        layout.media_menu_right(),
+        MEDIA_MENU_WIDTH,
+        is_light,
+        entries,
+    )
 }
 
 /// Library, Favorites and Recently played all render the same page: an

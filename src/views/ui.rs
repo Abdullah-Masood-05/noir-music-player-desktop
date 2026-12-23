@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName as MusicIcon;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollbarMode;
-use gpui_kit::component::{h_flex, ActiveTheme, Disableable, Sizable, Theme, ThemeMode};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Disableable, Sizable, Theme, ThemeMode};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -517,6 +517,159 @@ impl RenderOnce for AccentPill {
                 })
             })
             .child(pill(self.button, tone, self.disabled, cx).disabled(self.disabled))
+    }
+}
+
+/// The surface every menu sits on: rounded, near black (white in the light
+/// theme), with a soft edge and a shadow.
+pub fn menu_panel(is_light: bool) -> Div {
+    v_flex()
+        .p(px(6.0))
+        .gap(px(2.0))
+        .rounded(px(16.0))
+        .bg(dynamic_panel(is_light))
+        .border_1()
+        .border_color(ink(is_light, 0.12))
+        .shadow(vec![BoxShadow::new(
+            px(0.0),
+            px(12.0),
+            hsla(0.0, 0.0, 0.0, if is_light { 0.16 } else { 0.55 }),
+        )
+        .blur_radius(px(32.0))])
+}
+
+/// The line between groups of menu entries.
+pub fn menu_divider(is_light: bool) -> Div {
+    div()
+        .flex_shrink_0()
+        .mx(px(10.0))
+        .my(px(4.0))
+        .h(px(1.0))
+        .bg(ink(is_light, 0.12))
+}
+
+/// One menu row: an icon, a label, an optional short note after it, and a
+/// check mark when it is the current choice. Hover and press match the pills.
+#[derive(IntoElement)]
+pub struct MenuItem {
+    button: Button,
+    icon: MusicIcon,
+    label: SharedString,
+    trailing: Option<SharedString>,
+    selected: bool,
+    danger: bool,
+    disabled: bool,
+}
+
+impl MenuItem {
+    /// Not a tab stop unless `tab_stop` says so.
+    pub fn new(id: impl Into<ElementId>, icon: MusicIcon, label: impl Into<SharedString>) -> Self {
+        Self {
+            button: Button::new(id).tab_stop(false),
+            icon,
+            label: label.into(),
+            trailing: None,
+            selected: false,
+            danger: false,
+            disabled: false,
+        }
+    }
+
+    /// A note after the label. It stays whole when the label is truncated.
+    pub fn trailing(mut self, trailing: impl Into<SharedString>) -> Self {
+        self.trailing = Some(trailing.into());
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    /// Marks an entry that deletes or removes something.
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.button = self.button.tab_stop(tab_stop);
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.button = self.button.on_click(handler);
+        self
+    }
+}
+
+impl RenderOnce for MenuItem {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let is_light = matches!(cx.theme().mode, ThemeMode::Light);
+        let text = if self.disabled {
+            ink(is_light, 0.38)
+        } else if self.selected || self.danger {
+            red()
+        } else {
+            dynamic_text(is_light)
+        };
+        let (hover, pressed) = if self.danger {
+            (red_a(0.14), red_a(0.22))
+        } else {
+            (ink(is_light, 0.07), ink(is_light, 0.13))
+        };
+        let style = ButtonCustomVariant::new(cx)
+            .color(transparent_black())
+            .foreground(text)
+            .hover(hover)
+            .active(pressed);
+        let spoken = match &self.trailing {
+            Some(trailing) => SharedString::from(format!("{} {trailing}", self.label)),
+            None => self.label.clone(),
+        };
+        self.button
+            .custom(style)
+            .accessibility_label(spoken)
+            .w_full()
+            .h(px(40.0))
+            .flex_shrink_0()
+            .px(px(12.0))
+            .rounded(px(10.0))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(12.0))
+                    .text_sm()
+                    // The button sets a line height of 1, which clips descenders.
+                    .line_height(relative(1.5))
+                    .text_color(text)
+                    .child(icon_text(self.icon, 20.0).flex_shrink_0())
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.0))
+                            .child(div().min_w_0().truncate().child(self.label))
+                            .children(
+                                self.trailing
+                                    .map(|trailing| div().flex_shrink_0().child(trailing)),
+                            ),
+                    )
+                    .when(self.selected, |row| {
+                        row.child(icon_text(MusicIcon::Check, 20.0).flex_shrink_0())
+                    }),
+            )
+            .disabled(self.disabled)
     }
 }
 

@@ -99,26 +99,29 @@ pub enum SortMode {
     Album,
     Duration,
     RecentlyAdded,
+    RecentlyPlayed,
 }
 
 impl SortMode {
-    pub const ALL: [SortMode; 6] = [
+    pub const ALL: [SortMode; 7] = [
         SortMode::TitleAsc,
         SortMode::TitleDesc,
         SortMode::Artist,
         SortMode::Album,
-        SortMode::Duration,
         SortMode::RecentlyAdded,
+        SortMode::Duration,
+        SortMode::RecentlyPlayed,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            SortMode::TitleAsc => "A to Z",
-            SortMode::TitleDesc => "Z to A",
+            SortMode::TitleAsc => "Title (A\u{2013}Z)",
+            SortMode::TitleDesc => "Title (Z\u{2013}A)",
             SortMode::Artist => "Artist",
             SortMode::Album => "Album",
             SortMode::Duration => "Duration",
-            SortMode::RecentlyAdded => "Recently Added",
+            SortMode::RecentlyAdded => "Date Added",
+            SortMode::RecentlyPlayed => "Recently Played",
         }
     }
 
@@ -126,6 +129,89 @@ impl SortMode {
     pub fn has_letter_sections(self) -> bool {
         matches!(self, SortMode::TitleAsc | SortMode::TitleDesc)
     }
+}
+
+/// Each music folder with its song count.
+type FolderCounts = std::rc::Rc<[(PathBuf, usize)]>;
+
+fn sort_tracks(
+    mode: SortMode,
+    tracks: &[Track],
+    history: &[PathBuf],
+    mut indices: Vec<usize>,
+) -> Vec<usize> {
+    let title_key = |index: &usize| -> (u8, char, String, String) {
+        let track = &tracks[*index];
+        let letter = section_letter(&track.title);
+        (
+            u8::from(letter != '#'),
+            letter,
+            track.title.to_lowercase(),
+            track.artist.to_lowercase(),
+        )
+    };
+    indices.retain(|&index| index < tracks.len());
+    match mode {
+        SortMode::TitleAsc => indices.sort_by_cached_key(title_key),
+        SortMode::TitleDesc => {
+            indices.sort_by_cached_key(title_key);
+            indices.reverse();
+        }
+        SortMode::Artist => indices.sort_by_cached_key(|&index| {
+            let track = &tracks[index];
+            (
+                track.artist.to_lowercase(),
+                track.album.to_lowercase(),
+                track.title.to_lowercase(),
+            )
+        }),
+        SortMode::Album => indices.sort_by_cached_key(|&index| {
+            let track = &tracks[index];
+            (
+                track.album.to_lowercase(),
+                track.title.to_lowercase(),
+                track.artist.to_lowercase(),
+            )
+        }),
+        SortMode::Duration => indices.sort_by_cached_key(|&index| {
+            let track = &tracks[index];
+            (track.duration, track.title.to_lowercase())
+        }),
+        SortMode::RecentlyAdded => indices.sort_by_cached_key(|&index| {
+            let track = &tracks[index];
+            // Newest first; files without a timestamp sort last.
+            (std::cmp::Reverse(track.added), track.title.to_lowercase())
+        }),
+        SortMode::RecentlyPlayed => {
+            // `history` is newest first; songs not in it follow by title.
+            let ranks: std::collections::HashMap<&std::path::Path, usize> = history
+                .iter()
+                .enumerate()
+                .map(|(rank, path)| (path.as_path(), rank))
+                .collect();
+            indices.sort_by_cached_key(|index| {
+                let rank = ranks.get(tracks[*index].path.as_path());
+                (rank.copied().unwrap_or(usize::MAX), title_key(index))
+            });
+        }
+    }
+    indices
+}
+
+/// How many of `paths` lie under each of `folders`, in the folders' order.
+fn count_by_folder<'a>(
+    folders: Vec<PathBuf>,
+    paths: impl Iterator<Item = &'a std::path::Path>,
+) -> Vec<(PathBuf, usize)> {
+    let mut counts: Vec<_> = folders.into_iter().map(|folder| (folder, 0)).collect();
+    for path in paths {
+        for (folder, count) in &mut counts {
+            if path.starts_with(folder) {
+                *count += 1;
+            }
+        }
+    }
+    counts
 }
 
 /// The letter a song is filed under. Titles that do not start with a Latin
@@ -253,6 +339,8 @@ pub struct NoirPlayerModel {
     /// The playlist page's unavailable files, keyed on `data_generation` and
     /// the playlist name, so renders (every playback tick) just read it.
     playlist_missing_cache: Option<(u64, String, std::rc::Rc<[PathBuf]>)>,
+    /// The filter menu's folder counts, keyed on `data_generation`.
+    folder_counts_cache: Option<(u64, FolderCounts)>,
     /// Covers belonging to a library that has been replaced, waiting for a frame
     /// to release their renderer textures on. Those outlive the images
     /// themselves and only go away when the window is told, and the library is
@@ -483,6 +571,7 @@ impl NoirPlayerModel {
             data_generation: 0,
             library_generation: 0,
             playlist_missing_cache: None,
+            folder_counts_cache: None,
             sort_mode: SortMode::TitleAsc,
             sort_menu_open: false,
             media_menu_open: false,
@@ -1263,51 +1352,31 @@ impl NoirPlayerModel {
     }
 
     /// Applies the active sort order to `indices`.
-    pub fn sorted_indices(&self, mut indices: Vec<usize>) -> Vec<usize> {
-        let title_key = |index: &usize| -> (u8, char, String, String) {
-            let track = &self.tracks[*index];
-            let letter = section_letter(&track.title);
-            (
-                u8::from(letter != '#'),
-                letter,
-                track.title.to_lowercase(),
-                track.artist.to_lowercase(),
-            )
-        };
-        indices.retain(|&index| index < self.tracks.len());
-        match self.sort_mode {
-            SortMode::TitleAsc => indices.sort_by_cached_key(title_key),
-            SortMode::TitleDesc => {
-                indices.sort_by_cached_key(title_key);
-                indices.reverse();
+    pub fn sorted_indices(&self, indices: Vec<usize>) -> Vec<usize> {
+        sort_tracks(
+            self.sort_mode,
+            &self.tracks,
+            &self.store.recently_played,
+            indices,
+        )
+    }
+
+    /// Each music folder with the number of library songs under it. Counted
+    /// once per change to the library or the saved folders.
+    pub fn folder_counts(&mut self) -> FolderCounts {
+        if let Some((generation, counts)) = &self.folder_counts_cache {
+            if *generation == self.data_generation {
+                return counts.clone();
             }
-            SortMode::Artist => indices.sort_by_cached_key(|&index| {
-                let track = &self.tracks[index];
-                (
-                    track.artist.to_lowercase(),
-                    track.album.to_lowercase(),
-                    track.title.to_lowercase(),
-                )
-            }),
-            SortMode::Album => indices.sort_by_cached_key(|&index| {
-                let track = &self.tracks[index];
-                (
-                    track.album.to_lowercase(),
-                    track.title.to_lowercase(),
-                    track.artist.to_lowercase(),
-                )
-            }),
-            SortMode::Duration => indices.sort_by_cached_key(|&index| {
-                let track = &self.tracks[index];
-                (track.duration, track.title.to_lowercase())
-            }),
-            SortMode::RecentlyAdded => indices.sort_by_cached_key(|&index| {
-                let track = &self.tracks[index];
-                // Newest first; files without a timestamp sort last.
-                (std::cmp::Reverse(track.added), track.title.to_lowercase())
-            }),
         }
-        indices
+        let paths = self
+            .tracks
+            .iter()
+            .map(|track| track.path.as_path())
+            .filter(|path| !media::is_discover_preview(path));
+        let counts: FolderCounts = count_by_folder(self.effective_music_folders(), paths).into();
+        self.folder_counts_cache = Some((self.data_generation, counts.clone()));
+        counts
     }
 
     /// Splits sorted `indices` into the sections drawn in the song list. In an
@@ -2081,7 +2150,7 @@ impl NoirPlayerModel {
                 .id("playlist-choices")
                 .max_h(px(300.0))
                 .overflow_y_scrollbar()
-                .gap(px(8.0));
+                .gap(px(2.0));
             if choices.is_empty() {
                 list = list.child("No playlists yet. Create one in Playlists first.");
             }
@@ -2090,46 +2159,46 @@ impl NoirPlayerModel {
                 let path = path.clone();
                 let weak = weak.clone();
                 let error = error.clone();
-                list = list.child(crate::views::ui::pill(
-                    Button::new(format!("choose-{name}"))
-                        .label(if *contains {
-                            format!("{name} (already added)")
-                        } else {
-                            name.clone()
-                        })
-                        .disabled(*contains)
-                        .on_click(move |_, window, cx| {
-                            let success = weak
-                                .update(cx, |this, cx| {
-                                    let mut next = this.store.clone();
-                                    let Some(playlist) = next
-                                        .playlists
-                                        .iter_mut()
-                                        .find(|playlist| playlist.name == name)
-                                    else {
-                                        return false;
-                                    };
-                                    if !playlist.paths.contains(&path) {
-                                        playlist.paths.push(path.clone());
-                                    }
-                                    let saved = this.save_store(next, cx);
-                                    if !saved {
-                                        error.update(cx, |error, cx| {
-                                            *error = this.error.clone();
-                                            cx.notify();
-                                        });
-                                    }
-                                    saved
-                                })
-                                .unwrap_or(false);
-                            if success {
-                                window.close_dialog(cx);
+                let item = crate::views::ui::MenuItem::new(
+                    SharedString::from(format!("choose-{name}")),
+                    gpui_kit::assets::IconName::ListMusic,
+                    name.clone(),
+                )
+                .tab_stop(true)
+                .disabled(*contains);
+                let item = if *contains {
+                    item.trailing("(already added)")
+                } else {
+                    item
+                };
+                list = list.child(item.on_click(move |_, window, cx| {
+                    let success = weak
+                        .update(cx, |this, cx| {
+                            let mut next = this.store.clone();
+                            let Some(playlist) = next
+                                .playlists
+                                .iter_mut()
+                                .find(|playlist| playlist.name == name)
+                            else {
+                                return false;
+                            };
+                            if !playlist.paths.contains(&path) {
+                                playlist.paths.push(path.clone());
                             }
-                        }),
-                    crate::views::ui::PillTone::Outline,
-                    *contains,
-                    cx,
-                ));
+                            let saved = this.save_store(next, cx);
+                            if !saved {
+                                error.update(cx, |error, cx| {
+                                    *error = this.error.clone();
+                                    cx.notify();
+                                });
+                            }
+                            saved
+                        })
+                        .unwrap_or(false);
+                    if success {
+                        window.close_dialog(cx);
+                    }
+                }));
             }
             dialog
                 .title(format!("Add {title} to playlist"))
@@ -3179,5 +3248,57 @@ mod scale_tests {
         assert_eq!(scale_duration(total, -1.0), Duration::ZERO);
         assert_eq!(scale_duration(total, f32::NAN), Duration::ZERO);
         assert_eq!(scale_duration(total, f32::INFINITY), Duration::ZERO);
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::{count_by_folder, sort_tracks, SortMode};
+    use crate::media::Track;
+    use std::path::PathBuf;
+
+    #[test]
+    fn recently_played_order_lists_history_first_then_the_rest_by_title() {
+        let track = |title: &str| Track {
+            path: format!("{title}.mp3").into(),
+            title: title.into(),
+            artist: String::new(),
+            album: String::new(),
+            duration: Default::default(),
+            artwork: None,
+            artwork_image: None,
+            year: None,
+            added: None,
+            search_key: Track::build_search_key(title, "", ""),
+        };
+        let tracks = [
+            track("delta"),
+            track("Bravo"),
+            track("alpha"),
+            track("charlie"),
+        ];
+        let history = [
+            PathBuf::from("charlie.mp3"),
+            PathBuf::from("gone.mp3"),
+            PathBuf::from("delta.mp3"),
+        ];
+        let sorted = sort_tracks(
+            SortMode::RecentlyPlayed,
+            &tracks,
+            &history,
+            vec![0, 1, 2, 3, 9],
+        );
+        assert_eq!(sorted, [3, 0, 2, 1]);
+    }
+
+    #[test]
+    fn folder_counts_follow_folder_order_and_match_whole_components() {
+        let folders = vec![PathBuf::from("music"), PathBuf::from("album")];
+        let paths = ["music/a.mp3", "music/live/b.mp3", "musical/c.mp3"];
+        let counts = count_by_folder(folders, paths.iter().map(std::path::Path::new));
+        assert_eq!(
+            counts,
+            [(PathBuf::from("music"), 2), (PathBuf::from("album"), 0)]
+        );
     }
 }

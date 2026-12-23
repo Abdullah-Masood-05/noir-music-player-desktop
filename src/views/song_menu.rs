@@ -6,8 +6,8 @@ use gpui_kit::*;
 use crate::app::{NoirPlayerModel, SongMenu};
 use crate::views::library::artwork_thumb;
 use crate::views::ui::{
-    backdrop_transition, dynamic_border, dynamic_panel, dynamic_row_hover, dynamic_subtitle,
-    dynamic_text, format_duration, icon_text, modal_transition, red, red_a,
+    backdrop_transition, dynamic_subtitle, dynamic_text, format_duration, icon_text, menu_divider,
+    menu_panel, modal_transition, red, red_a, MenuItem,
 };
 
 /// The per song action sheet. Built here rather than with the component
@@ -48,20 +48,10 @@ pub fn render_song_menu(model: &NoirPlayerModel, cx: &mut Context<NoirPlayerMode
             .on_click(cx.listener(|this, _, _, cx| this.close_song_menu(cx)))
             .child(modal_transition(
                 "song-menu-anim",
-                v_flex()
+                menu_panel(is_light)
                     .id("song-menu")
                     .w(px(360.0))
                     .p(px(8.0))
-                    .rounded_xl()
-                    .bg(dynamic_panel(is_light))
-                    .border_1()
-                    .border_color(dynamic_border(is_light))
-                    .shadow(vec![BoxShadow::new(
-                        px(0.0),
-                        px(20.0),
-                        hsla(0.0, 0.0, 0.0, 0.55),
-                    )
-                    .blur_radius(px(44.0))])
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         h_flex()
@@ -112,119 +102,73 @@ pub fn render_song_menu(model: &NoirPlayerModel, cx: &mut Context<NoirPlayerMode
                                     .child(icon_text(MusicIcon::X, 15.0)),
                             ),
                     )
+                    .child(menu_divider(is_light))
                     .child(
-                        div()
-                            .mx(px(6.0))
-                            .my(px(4.0))
-                            .h(px(1.0))
-                            .bg(dynamic_border(is_light)),
-                    )
-                    .child(action(
-                        "song-menu-play",
-                        MusicIcon::Play,
-                        "Play now",
-                        false,
-                        is_light,
-                        cx.listener(move |this, _, _, cx| {
-                            this.play_index(index, cx);
-                            this.close_song_menu(cx);
-                        }),
-                    ))
-                    .child(action(
-                        "song-menu-next",
-                        MusicIcon::ListStart,
-                        "Play next",
-                        false,
-                        is_light,
-                        cx.listener(move |this, _, _, cx| {
-                            this.play_next(index, cx);
-                            this.close_song_menu(cx);
-                        }),
-                    ))
-                    .child(action(
-                        "song-menu-queue",
-                        MusicIcon::ListPlus,
-                        "Add to queue",
-                        false,
-                        is_light,
-                        cx.listener(move |this, _, _, cx| {
-                            this.add_to_queue(index, cx);
-                            this.close_song_menu(cx);
-                        }),
-                    ))
-                    .child(action(
-                        "song-menu-favourite",
-                        MusicIcon::Heart,
-                        if favourite {
-                            "Remove from favourites"
-                        } else {
-                            "Add to favourites"
-                        },
-                        false,
-                        is_light,
-                        cx.listener(move |this, _, _, cx| {
-                            this.toggle_favourite(index, cx);
-                            this.close_song_menu(cx);
-                        }),
-                    ))
-                    .child(action(
-                        "song-menu-playlist",
-                        MusicIcon::ListMusic,
-                        "Add to playlist",
-                        false,
-                        is_light,
-                        cx.listener(move |this, _, window, cx| {
-                            this.close_song_menu(cx);
-                            this.add_to_playlist_dialog(index, window, cx);
-                        }),
-                    ))
-                    .when_some(playlist, |sheet, name| {
-                        sheet.child(action(
-                            "song-menu-remove",
-                            MusicIcon::Trash,
-                            "Remove from this playlist",
-                            true,
-                            is_light,
+                        MenuItem::new("song-menu-play", MusicIcon::Play, "Play now").on_click(
                             cx.listener(move |this, _, _, cx| {
-                                this.remove_from_playlist(&name, &remove_path, cx);
+                                this.play_index(index, cx);
                                 this.close_song_menu(cx);
                             }),
-                        ))
+                        ),
+                    )
+                    .child(
+                        MenuItem::new("song-menu-next", MusicIcon::ListStart, "Play next")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.play_next(index, cx);
+                                this.close_song_menu(cx);
+                            })),
+                    )
+                    .child(
+                        MenuItem::new("song-menu-queue", MusicIcon::ListPlus, "Add to queue")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.add_to_queue(index, cx);
+                                this.close_song_menu(cx);
+                            })),
+                    )
+                    .child(
+                        MenuItem::new(
+                            "song-menu-favourite",
+                            MusicIcon::Heart,
+                            if favourite {
+                                "Remove from favourites"
+                            } else {
+                                "Add to favourites"
+                            },
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_favourite(index, cx);
+                            this.close_song_menu(cx);
+                        })),
+                    )
+                    .child(
+                        MenuItem::new(
+                            "song-menu-playlist",
+                            MusicIcon::ListMusic,
+                            "Add to playlist",
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.close_song_menu(cx);
+                                this.add_to_playlist_dialog(index, window, cx);
+                            },
+                        )),
+                    )
+                    .when_some(playlist, |sheet, name| {
+                        sheet.child(menu_divider(is_light)).child(
+                            MenuItem::new(
+                                "song-menu-remove",
+                                MusicIcon::Trash,
+                                "Remove from this playlist",
+                            )
+                            .danger()
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.remove_from_playlist(&name, &remove_path, cx);
+                                    this.close_song_menu(cx);
+                                },
+                            )),
+                        )
                     }),
             )),
     )
-}
-
-fn action(
-    id: &'static str,
-    icon: MusicIcon,
-    label: &'static str,
-    danger: bool,
-    is_light: bool,
-    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .w_full()
-        .h(px(40.0))
-        .px(px(10.0))
-        .gap(px(10.0))
-        .items_center()
-        .rounded_lg()
-        .cursor_pointer()
-        .text_color(if danger {
-            red()
-        } else {
-            dynamic_text(is_light)
-        })
-        .hover(move |s| {
-            s.bg(if danger {
-                red_a(0.12)
-            } else {
-                dynamic_row_hover(is_light)
-            })
-        })
-        .on_click(handler)
-        .child(icon_text(icon, 16.0))
-        .child(div().text_sm().child(label))
 }
