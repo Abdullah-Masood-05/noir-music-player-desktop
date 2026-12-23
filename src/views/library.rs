@@ -10,21 +10,21 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::Size as GpuiSize;
 use gpui_kit::*;
 
-use crate::app::{Collection, LibraryTab, NoirPlayerModel, SortMode};
+use crate::app::{folder_hints, Collection, LibraryTab, NoirPlayerModel, SortMode};
 use crate::media::Track;
 use crate::views::ui::motion::{keyed_scroll_handle, scroll_edges, smooth_wheel};
 use crate::views::ui::{
     dynamic_bg, dynamic_divider, dynamic_hover, dynamic_muted, dynamic_row_hover, dynamic_subtitle,
-    dynamic_text, format_duration, icon_text, img_from_image, menu_divider, menu_panel,
-    menu_transition, pane_width, pill, red, red_a, search_field, smooth_scroll, tab_transition,
-    top_fade, waveform, white, MenuItem, PillTone, PILL_HEIGHT,
+    dynamic_text, format_duration, hinted_label, icon_text, img_from_image, menu_divider,
+    menu_panel, menu_transition, pane_width, pill, red, red_a, search_field, smooth_scroll,
+    tab_transition, top_fade, waveform, white, MenuItem, PillTone, PILL_HEIGHT,
 };
 
 const CONTENT_PADDING: f32 = 24.0;
 const SORT_PICKER_WIDTH: f32 = 184.0;
 const MEDIA_PICKER_WIDTH: f32 = 170.0;
 const SORT_MENU_WIDTH: f32 = 230.0;
-const MEDIA_MENU_WIDTH: f32 = 240.0;
+const MEDIA_MENU_WIDTH: f32 = 260.0;
 const TOOLBAR_GAP: f32 = 8.0;
 /// Below this pane width the pickers shrink to icons.
 const ICON_PICKERS_BELOW: f32 = 840.0;
@@ -50,6 +50,7 @@ pub fn render_library(
     let detail = model.library_detail.clone();
     let menus_open = model.sort_menu_open || model.media_menu_open;
     let layout = HeaderLayout::for_width(pane_width(model, window));
+    let (filter_label, filter_hint) = media_filter_label(model);
 
     let body = match detail.as_ref() {
         Some(collection) => {
@@ -78,7 +79,14 @@ pub fn render_library(
                 .min_h_0()
                 .w_full()
                 .relative()
-                .child(header(model, layout, window, is_light, cx))
+                .child(header(
+                    model,
+                    (filter_label, filter_hint),
+                    layout,
+                    window,
+                    is_light,
+                    cx,
+                ))
                 .child(tab_transition(
                     format!("library-body-{tab:?}-{detail:?}"),
                     body,
@@ -155,6 +163,7 @@ impl HeaderLayout {
 /// Page title, library search, and the media/sort pickers.
 fn header(
     model: &NoirPlayerModel,
+    (filter_label, filter_hint): (String, Option<String>),
     layout: HeaderLayout,
     window: &Window,
     is_light: bool,
@@ -232,7 +241,8 @@ fn header(
                 id: "library-media-picker",
                 role: "Filter",
                 icon: MusicIcon::ListFilter,
-                label: media_filter_label(model),
+                label: filter_label,
+                hint: filter_hint,
                 width: MEDIA_PICKER_WIDTH,
                 active: filtered,
                 open: model.media_menu_open,
@@ -252,6 +262,7 @@ fn header(
                 role: "Sort",
                 icon: MusicIcon::ArrowUpDown,
                 label: model.sort_mode.label().to_string(),
+                hint: None,
                 width: SORT_PICKER_WIDTH,
                 active: false,
                 open: model.sort_menu_open,
@@ -290,15 +301,30 @@ fn header(
     }
 }
 
-fn media_filter_label(model: &NoirPlayerModel) -> String {
-    match model.selected_folder_filter.as_ref() {
-        Some(folder) => folder
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("Folder")
-            .to_string(),
-        None => "All Media".to_string(),
-    }
+/// The chosen filter's name, and its hint when another folder shares it.
+fn media_filter_label(model: &mut NoirPlayerModel) -> (String, Option<String>) {
+    let Some(selected) = model.selected_folder_filter.clone() else {
+        return ("All Media".to_string(), None);
+    };
+    let folders: Vec<_> = model
+        .folder_counts()
+        .iter()
+        .map(|(folder, _)| folder.clone())
+        .collect();
+    let hint = folders
+        .iter()
+        .zip(folder_hints(&folders))
+        .find(|(folder, _)| **folder == selected)
+        .and_then(|(_, hint)| hint);
+    (folder_name(&selected), hint)
+}
+
+fn folder_name(folder: &std::path::Path) -> String {
+    folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Folder")
+        .to_string()
 }
 
 /// One of the header's dropdown triggers.
@@ -308,6 +334,8 @@ struct Picker {
     role: &'static str,
     icon: MusicIcon,
     label: String,
+    /// Tells a repeated folder name apart.
+    hint: Option<String>,
     width: f32,
     /// Whether the choice differs from the default.
     active: bool,
@@ -321,7 +349,11 @@ fn picker_button(
     is_light: bool,
     cx: &App,
 ) -> Button {
-    let description = SharedString::from(format!("{}: {}", picker.role, picker.label));
+    let mut description = format!("{}: {}", picker.role, picker.label);
+    if let Some(hint) = &picker.hint {
+        description = format!("{description} ({hint})");
+    }
+    let description = SharedString::from(description);
     let button = Button::new(picker.id)
         // The pickers were never tab stops.
         .tab_stop(false)
@@ -338,13 +370,19 @@ fn picker_button(
                 .w_full()
                 .items_center()
                 .gap(px(8.0))
+                // The button's line height of 1 clips descenders.
+                .line_height(relative(1.5))
                 .child(
                     div()
                         .flex_shrink_0()
                         .when(picker.active, |d| d.text_color(red()))
                         .child(icon_text(picker.icon, 18.0)),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(picker.label))
+                .child(div().flex_1().min_w_0().child(hinted_label(
+                    picker.label.into(),
+                    picker.hint.map(SharedString::from),
+                    dynamic_muted(is_light),
+                )))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -459,18 +497,17 @@ fn media_menu(
             .into_any_element(),
         menu_divider(is_light).into_any_element(),
     ];
-    entries.extend(model.folder_counts().iter().map(|(folder, count)| {
-        let name = folder
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("Folder")
-            .to_string();
+    let counts = model.folder_counts();
+    let folders: Vec<_> = counts.iter().map(|(folder, _)| folder.clone()).collect();
+    let rows = counts.iter().zip(folder_hints(&folders));
+    entries.extend(rows.map(|((folder, count), hint)| {
         let target = folder.clone();
         MenuItem::new(
             SharedString::from(format!("media-folder-{}", folder.display())),
             MusicIcon::Folder,
-            name,
+            folder_name(folder),
         )
+        .hint(hint)
         .trailing(format!("({count})"))
         .selected(selected.as_ref() == Some(folder))
         .on_click(
@@ -1191,7 +1228,7 @@ fn column_header(is_light: bool) -> Div {
         .border_color(dynamic_divider(is_light))
         .child(div().w(px(26.0)).child("#"))
         .child(div().w(px(36.0)))
-        .child(div().flex_1().min_w_0().child("Title"))
+        .child(div().flex_1().min_w_0().truncate().child("Title"))
         .child(div().w(px(330.0)).child("Artist / Album"))
         .child(div().w(px(70.0)).child("Duration"))
         .child(div().w(px(96.0)))

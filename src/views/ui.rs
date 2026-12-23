@@ -555,6 +555,7 @@ pub struct MenuItem {
     button: Button,
     icon: MusicIcon,
     label: SharedString,
+    hint: Option<SharedString>,
     trailing: Option<SharedString>,
     selected: bool,
     danger: bool,
@@ -568,11 +569,18 @@ impl MenuItem {
             button: Button::new(id).tab_stop(false),
             icon,
             label: label.into(),
+            hint: None,
             trailing: None,
             selected: false,
             danger: false,
             disabled: false,
         }
+    }
+
+    /// A dimmed word that tells apart two entries with the same label.
+    pub fn hint(mut self, hint: Option<String>) -> Self {
+        self.hint = hint.map(SharedString::from);
+        self
     }
 
     /// A note after the label. It stays whole when the label is truncated.
@@ -631,10 +639,16 @@ impl RenderOnce for MenuItem {
             .foreground(text)
             .hover(hover)
             .active(pressed);
-        let spoken = match &self.trailing {
-            Some(trailing) => SharedString::from(format!("{} {trailing}", self.label)),
-            None => self.label.clone(),
-        };
+        let spoken = [
+            Some(&self.label),
+            self.hint.as_ref(),
+            self.trailing.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(SharedString::as_ref)
+        .collect::<Vec<_>>()
+        .join(" ");
         self.button
             .custom(style)
             .accessibility_label(spoken)
@@ -659,7 +673,7 @@ impl RenderOnce for MenuItem {
                             .flex_1()
                             .min_w_0()
                             .gap(px(4.0))
-                            .child(div().min_w_0().truncate().child(self.label))
+                            .child(hinted_label(self.label, self.hint, ink(is_light, 0.50)))
                             .children(
                                 self.trailing
                                     .map(|trailing| div().flex_shrink_0().child(trailing)),
@@ -671,6 +685,22 @@ impl RenderOnce for MenuItem {
             )
             .disabled(self.disabled)
     }
+}
+
+/// A label that truncates, with its hint after it when it has one. The hint
+/// gives way first, so a short name stays whole.
+pub fn hinted_label(label: SharedString, hint: Option<SharedString>, dim: Hsla) -> Div {
+    h_flex()
+        .min_w_0()
+        .gap(px(6.0))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(hint.is_some(), |d| d.flex_shrink_0().max_w(relative(0.6)))
+                .child(label),
+        )
+        .children(hint.map(|hint| div().min_w_0().truncate().text_color(dim).child(hint)))
 }
 
 /// The YouTube mark, in its red.

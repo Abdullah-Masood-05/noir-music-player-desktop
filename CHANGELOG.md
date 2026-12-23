@@ -11,7 +11,10 @@ Release notes are scoped to the version in `Cargo.toml`. A section here does not
   row. The current choice is red with a check mark, and removing a song from a
   playlist is set apart from the rest.
 - **Folder Filter**: Each folder shows how many songs it holds, and long folder
-  names no longer push the count out of view.
+  names no longer push the count out of view. Folders with the same name show
+  where each one is.
+- **Escape Closes Menus**: Escape now closes the Library filter and sort menus.
+- **Narrow Windows**: The "Title" column heading no longer stacks its letters.
 - **Sort by Recently Played**: Songs you played last come first, followed by the
   rest in title order. "A to Z" and "Z to A" are now "Title (A–Z)" and
   "Title (Z–A)", and "Recently Added" is now "Date Added".

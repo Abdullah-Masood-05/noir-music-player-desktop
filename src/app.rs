@@ -43,6 +43,8 @@ struct EscapeContext {
     update_busy: bool,
     equalizer: bool,
     settings: bool,
+    /// The Library filter or sort menu, when nothing is drawn over it.
+    library_menu: bool,
     on_player: bool,
     typing: bool,
 }
@@ -56,6 +58,7 @@ enum EscapeAction {
     KeepUpdateDialog,
     CloseEqualizer,
     CloseSettings,
+    CloseLibraryMenu,
     LeavePlayer,
     Nothing,
 }
@@ -71,6 +74,8 @@ fn escape_action(state: EscapeContext) -> EscapeAction {
         EscapeAction::CloseEqualizer
     } else if state.settings {
         EscapeAction::CloseSettings
+    } else if state.library_menu {
+        EscapeAction::CloseLibraryMenu
     } else if state.on_player && !state.typing {
         EscapeAction::LeavePlayer
     } else {
@@ -212,6 +217,56 @@ fn count_by_folder<'a>(
         }
     }
     counts
+}
+
+/// A short note for each folder whose name another folder shares, telling them
+/// apart: the nearest parent that differs, which for twin trees is the drive.
+/// Folders with a name of their own get none.
+pub fn folder_hints(folders: &[PathBuf]) -> Vec<Option<String>> {
+    // Split by hand so that both separators work on every system.
+    let parts: Vec<Vec<String>> = folders
+        .iter()
+        .map(|folder| {
+            folder
+                .to_string_lossy()
+                .split(['/', '\\'])
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .collect();
+    parts
+        .iter()
+        .enumerate()
+        .map(|(index, own)| {
+            let (name, parents) = own.split_last()?;
+            let twins: Vec<&[String]> = parts
+                .iter()
+                .enumerate()
+                .filter(|&(other, twin)| other != index && twin.last() == Some(name))
+                .map(|(_, twin)| &twin[..twin.len() - 1])
+                .collect();
+            if twins.is_empty() {
+                return None;
+            }
+            let single = (1..=parents.len()).find_map(|depth| {
+                let part = &parents[parents.len() - depth];
+                twins
+                    .iter()
+                    .all(|twin| twin.iter().rev().nth(depth - 1) != Some(part))
+                    .then(|| part.clone())
+            });
+            // No one parent is enough: take as much of the path as it needs.
+            let chain = || {
+                (1..=parents.len())
+                    .map(|depth| &parents[parents.len() - depth..])
+                    .find(|tail| twins.iter().all(|twin| !twin.ends_with(tail)))
+                    .unwrap_or(parents)
+                    .join("/")
+            };
+            Some(single.unwrap_or_else(chain)).filter(|hint| !hint.is_empty())
+        })
+        .collect()
 }
 
 /// The letter a song is filed under. Titles that do not start with a Latin
@@ -2707,6 +2762,10 @@ impl Render for NoirPlayerModel {
                         update_busy: this.update_status.is_busy(),
                         equalizer: this.equalizer_open,
                         settings: this.settings_open,
+                        // A dialog handles its own Escape.
+                        library_menu: (this.sort_menu_open || this.media_menu_open)
+                            && this.active_tab == ActiveTab::Library
+                            && !window.has_active_dialog(cx),
                         on_player: this.active_tab == ActiveTab::Player,
                         typing: is_typing,
                     });
@@ -2719,6 +2778,7 @@ impl Render for NoirPlayerModel {
                         EscapeAction::KeepUpdateDialog => {}
                         EscapeAction::CloseEqualizer => this.close_equalizer(cx),
                         EscapeAction::CloseSettings => this.close_settings(cx),
+                        EscapeAction::CloseLibraryMenu => this.close_menus(cx),
                         EscapeAction::LeavePlayer => {
                             this.active_tab = ActiveTab::Library;
                             cx.notify();
@@ -3151,6 +3211,25 @@ mod escape_tests {
     }
 
     #[test]
+    fn escape_closes_a_library_menu_only_when_nothing_is_above_it() {
+        let menu = EscapeContext {
+            library_menu: true,
+            ..Default::default()
+        };
+        assert_eq!(escape_action(menu), EscapeAction::CloseLibraryMenu);
+        let under_settings = EscapeContext {
+            settings: true,
+            ..menu
+        };
+        assert_eq!(escape_action(under_settings), EscapeAction::CloseSettings);
+        let under_song_menu = EscapeContext {
+            song_menu: true,
+            ..menu
+        };
+        assert_eq!(escape_action(under_song_menu), EscapeAction::CloseSongMenu);
+    }
+
+    #[test]
     fn escape_leaves_the_player_when_nothing_else_is_open() {
         assert_eq!(escape_action(on_player()), EscapeAction::LeavePlayer);
     }
@@ -3195,6 +3274,7 @@ mod escape_tests {
                 EscapeAction::CloseUpdateDialog => state.update_dialog = false,
                 EscapeAction::CloseEqualizer => state.equalizer = false,
                 EscapeAction::CloseSettings => state.settings = false,
+                EscapeAction::CloseLibraryMenu => state.library_menu = false,
                 _ => {}
             }
         }
@@ -3253,9 +3333,38 @@ mod scale_tests {
 
 #[cfg(test)]
 mod menu_tests {
-    use super::{count_by_folder, sort_tracks, SortMode};
+    use super::{count_by_folder, folder_hints, sort_tracks, SortMode};
     use crate::media::Track;
     use std::path::PathBuf;
+
+    #[test]
+    fn folder_hints_name_the_nearest_differing_parent_of_repeated_names() {
+        let hints =
+            |folders: &[&str]| folder_hints(&folders.iter().map(PathBuf::from).collect::<Vec<_>>());
+        let some = |hint: &str| Some(hint.to_string());
+        assert_eq!(
+            hints(&[
+                r"C:\Users\me\Music",
+                r"C:\Users\me\Downloads\Music",
+                r"C:\Albums"
+            ]),
+            [some("me"), some("Downloads"), None]
+        );
+        assert_eq!(
+            hints(&["/home/me/Music", "/mnt/disk/Music"]),
+            [some("me"), some("disk")]
+        );
+        // Only the drive tells these apart.
+        assert_eq!(
+            hints(&[r"C:\Media\Music", r"D:\Media\Music"]),
+            [some("C:"), some("D:")]
+        );
+        // No single parent is enough for the first of these.
+        assert_eq!(
+            hints(&["/a/p/Music", "/a/q/Music", "/b/p/Music"]),
+            [some("a/p"), some("q"), some("b")]
+        );
+    }
 
     #[test]
     fn recently_played_order_lists_history_first_then_the_rest_by_title() {
