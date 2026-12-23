@@ -711,6 +711,10 @@ impl RenderOnce for MenuItem {
     }
 }
 
+/// How far a label with a hint may run before it truncates. A fixed width: a
+/// share of the row would be taken from its content and cut short names too.
+const HINTED_LABEL_MAX: f32 = 110.0;
+
 /// A label that truncates, with its hint after it when it has one. The hint
 /// gives way first, so a short name stays whole.
 pub fn hinted_label(label: SharedString, hint: Option<SharedString>, dim: Hsla) -> Div {
@@ -721,7 +725,9 @@ pub fn hinted_label(label: SharedString, hint: Option<SharedString>, dim: Hsla) 
             div()
                 .min_w_0()
                 .truncate()
-                .when(hint.is_some(), |d| d.flex_shrink_0().max_w(relative(0.6)))
+                .when(hint.is_some(), |d| {
+                    d.flex_shrink_0().max_w(px(HINTED_LABEL_MAX))
+                })
                 .child(label),
         )
         .children(hint.map(|hint| div().min_w_0().truncate().text_color(dim).child(hint)))
