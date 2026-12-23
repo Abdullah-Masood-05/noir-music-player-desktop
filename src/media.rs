@@ -652,12 +652,14 @@ fn fetch_with_ytdlp(
         anyhow!("Could not create a temporary folder. Check free space and permissions.")
     })?;
     // A row from YouTube names its video; if that one fails, look the song up.
-    let named = source
-        .youtube_id()
-        .and_then(crate::ytdlp::Match::known)
-        .and_then(|found| {
-            crate::ytdlp::download(&found, &scratch.0, format, progress, cancel).ok()
-        });
+    let named = match source.youtube_id().and_then(crate::ytdlp::Match::known) {
+        Some(found) => match crate::ytdlp::download(&found, &scratch.0, format, progress, cancel) {
+            Ok(path) => Some(path),
+            Err(error) if crate::ytdlp::is_refusal(&error) => return Err(error),
+            Err(_) => None,
+        },
+        None => None,
+    };
     let downloaded = match named {
         Some(path) => path,
         None => {

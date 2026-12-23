@@ -25,6 +25,8 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(60);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const LOOKUP_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_CANDIDATES: usize = 4;
+const REFUSAL_PAUSE: Duration = Duration::from_secs(60);
+const REFUSED: &str = "YouTube is refusing downloads from your internet connection right now. Try your phone's hotspot, or restart your router. It often clears by itself in a few hours.";
 
 /// What Discover saves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,6 +434,9 @@ fn base_args(js: Option<&Path>) -> Result<Vec<String>> {
         "--ignore-config",
         "--no-js-runtimes",
         "--no-playlist",
+        // The Windows build ignores PYTHONUTF8 and writes the ANSI code page.
+        "--encoding",
+        "utf-8",
         "--socket-timeout",
         "20",
         "--retries",
@@ -479,16 +484,93 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
+/// Whether YouTube refused this connection as a bot. It is about the
+/// connection, not the video, and asking again can make it last longer.
+fn bot_refused(stderr: &str) -> bool {
+    let text = error_lines(stderr).join("\n").to_lowercase();
+    text.contains("not a bot") || text.contains("recaptcha")
+}
+
+/// A bot refusal, or (with `wait`) a request held back because of one.
+#[derive(Debug)]
+pub struct Refused {
+    wait: Option<Duration>,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(REFUSED)?;
+        if let Some(wait) = self.wait {
+            let seconds = wait.as_secs_f64();
+            let seconds = (seconds / 10.0).ceil() as u64 * 10;
+            write!(
+                f,
+                " Noir Player will wait about {seconds} seconds before asking again."
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether nothing more should be asked of YouTube after `error`.
+pub fn is_refusal(error: &anyhow::Error) -> bool {
+    error.is::<Refused>()
+}
+
+/// Holds requests back for a short while after a refusal.
+#[derive(Default)]
+struct Pause(Option<Instant>);
+
+impl Pause {
+    fn start(&mut self, now: Instant) {
+        self.0 = Some(now);
+    }
+
+    fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    fn check(&self, now: Instant) -> std::result::Result<(), Refused> {
+        let left = self
+            .0
+            .and_then(|at| REFUSAL_PAUSE.checked_sub(now.saturating_duration_since(at)))
+            .filter(|left| !left.is_zero());
+        match left {
+            Some(wait) => Err(Refused { wait: Some(wait) }),
+            None => Ok(()),
+        }
+    }
+}
+
+static PAUSE: Mutex<Pause> = Mutex::new(Pause(None));
+
+fn pause() -> std::sync::MutexGuard<'static, Pause> {
+    PAUSE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The error for a failed run; a refusal also starts the pause.
+fn failure(stderr: &str) -> anyhow::Error {
+    if bot_refused(stderr) {
+        pause().start(Instant::now());
+        Refused { wait: None }.into()
+    } else {
+        anyhow!("{}", friendly_error(stderr))
+    }
+}
+
 /// Plain words for what yt-dlp reported, with a short technical reason on
 /// the end for anyone reporting a problem.
 pub fn friendly_error(stderr: &str) -> String {
+    if bot_refused(stderr) {
+        return REFUSED.to_owned();
+    }
     let lines = error_lines(stderr);
     let text = lines.join("\n").to_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
     let message = if has(&["confirm your age", "age-restricted", "age restricted"]) {
         "This song's video is age-restricted on YouTube, so it can't be played without signing in. Try another song."
-    } else if has(&["not a bot", "recaptcha"]) || (has(&["sign in to confirm"]) && has(&["bot"])) {
-        "YouTube asked this connection to prove it isn't a bot. Try again in a while, or switch between Wi-Fi and mobile data."
     } else if has(&[
         "in your country",
         "geo restriction",
@@ -655,7 +737,8 @@ fn search(exe: &Path, target: &str, cancel: &AtomicBool, items: &str) -> Result<
     args.extend(["--flat-playlist", "--playlist-items", items, "-J", target].map(String::from));
     let result = run(exe, &args, SEARCH_TIMEOUT, cancel, &mut |_| Line::Keep)?;
     if !result.success {
-        bail!("{}", friendly_error(&result.stderr));
+        crate::api::check_cancel(cancel)?;
+        return Err(failure(&result.stderr));
     }
     parse_entries(&result.stdout)
 }
@@ -696,7 +779,19 @@ pub fn find(
     if let Some(found) = with_cache(|c| c.get(&key, Instant::now())) {
         return Ok(found);
     }
+    pause().check(Instant::now())?;
     let exe = tools::ensure_ytdlp(progress, cancel)?;
+    find_with(&exe, title, artist, key, progress, cancel)
+}
+
+fn find_with(
+    exe: &Path,
+    title: &str,
+    artist: &str,
+    key: (String, String),
+    progress: &dyn Fn(&str),
+    cancel: &AtomicBool,
+) -> Result<Match> {
     progress("Finding audio on YouTube...");
     let query = format!("{title} {artist}");
     let music = format!(
@@ -704,10 +799,13 @@ pub fn find(
         urlencoding::encode(query.trim())
     );
     let mut first_error = None;
-    let mut candidates = match search(&exe, &music, cancel, "1:5") {
+    let mut candidates = match search(exe, &music, cancel, "1:5") {
         Ok(entries) => accept_entries(entries, title, artist),
         Err(error) => {
             crate::api::check_cancel(cancel)?;
+            if is_refusal(&error) {
+                return Err(error);
+            }
             first_error = Some(error);
             Vec::new()
         }
@@ -716,10 +814,13 @@ pub fn find(
     if candidates.is_empty() {
         progress("Trying a wider search...");
         fallback_pending = false;
-        match wide_search(&exe, title, artist, cancel) {
+        match wide_search(exe, title, artist, cancel) {
             Ok(entries) => candidates = entries,
             Err(error) => {
                 crate::api::check_cancel(cancel)?;
+                if is_refusal(&error) {
+                    return Err(error);
+                }
                 return Err(first_error.unwrap_or(error));
             }
         }
@@ -979,6 +1080,10 @@ fn download_candidate(
         }
         crate::api::check_cancel(cancel)?;
         let stderr = failure.stderr;
+        // No solver or conversion retry: the connection itself is refused.
+        if bot_refused(&stderr) {
+            return Err(self::failure(&stderr));
+        }
         if js.is_none() && needs_js(&stderr) {
             progress("Trying again with a script solver...");
             if let Ok(path) = tools::ensure_quickjs(progress, cancel) {
@@ -996,7 +1101,7 @@ fn download_candidate(
             }
             crate::api::check_cancel(cancel)?;
         }
-        bail!("{}", friendly_error(&stderr));
+        return Err(self::failure(&stderr));
     }
     bail!("Couldn't get this song from YouTube.")
 }
@@ -1023,7 +1128,22 @@ fn download_inner(
     cancel: &AtomicBool,
 ) -> Result<PathBuf> {
     crate::api::check_cancel(cancel)?;
+    pause().check(Instant::now())?;
     let exe = tools::ensure_ytdlp(progress, cancel)?;
+    let path = download_with(&exe, found, dest, format, force_js, progress, cancel)?;
+    pause().clear();
+    Ok(path)
+}
+
+fn download_with(
+    exe: &Path,
+    found: &Match,
+    dest: &Path,
+    format: AudioFormat,
+    force_js: bool,
+    progress: &dyn Fn(&str),
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
     let (title, artist) = (found.query.0.as_str(), found.query.1.as_str());
     let mut queue: Vec<String> = std::iter::once(found.video_id.clone())
         .chain(found.alternatives.iter().cloned())
@@ -1042,7 +1162,7 @@ fn download_inner(
             }
             tried.push(id.clone());
             match download_candidate(
-                &exe,
+                exe,
                 &id,
                 dest,
                 format,
@@ -1068,14 +1188,20 @@ fn download_inner(
         }
         wide_search_pending = false;
         progress("Trying a wider search...");
-        match wide_search(&exe, title, artist, cancel) {
+        match wide_search(exe, title, artist, cancel) {
             Ok(entries) => queue = entries.into_iter().map(|e| e.id).collect(),
-            Err(_) => crate::api::check_cancel(cancel)?,
+            Err(error) => {
+                crate::api::check_cancel(cancel)?;
+                if is_refusal(&error) {
+                    forget(found);
+                    return Err(error);
+                }
+            }
         }
     }
     // As a last resort, the closest title is taken whoever uploaded it.
     if let Some(id) = by_someone_else.first() {
-        match download_candidate(&exe, id, dest, format, None, force_js, progress, cancel)? {
+        match download_candidate(exe, id, dest, format, None, force_js, progress, cancel)? {
             Outcome::Saved(path) => return Ok(path),
             Outcome::WrongArtist => {}
         }
@@ -1211,10 +1337,6 @@ mod tests {
     fn errors_are_explained_in_plain_words() {
         let cases = [
             (
-                "ERROR: [youtube] abcdefghijk: Sign in to confirm you’re not a bot. Use --cookies-from-browser",
-                "prove it isn't a bot",
-            ),
-            (
                 "ERROR: [youtube] abcdefghijk: Sign in to confirm your age. This video may be inappropriate",
                 "age-restricted",
             ),
@@ -1264,13 +1386,163 @@ mod tests {
         assert!(friendly_error("WARNING: sign in to confirm\nERROR: boom").contains("boom"));
     }
 
+    const BOT: &str = "ERROR: [youtube] abcdefghijk: Sign in to confirm you're not a bot. This helps protect our community. Use --cookies-from-browser";
+
+    #[test]
+    fn bot_refusals_are_told_apart_from_other_errors() {
+        for apostrophe in ["'", "’", "\u{fffd}"] {
+            let stderr = BOT.replace('\'', apostrophe);
+            assert!(bot_refused(&stderr), "{stderr}");
+            assert_eq!(friendly_error(&stderr), REFUSED);
+        }
+        assert!(!bot_refused(
+            "ERROR: [youtube] abotcdefghi: Sign in to confirm your age"
+        ));
+        assert!(!bot_refused("WARNING: not a bot\nERROR: boom"));
+        assert!(!bot_refused("ERROR: HTTP Error 429: Too Many Requests"));
+    }
+
+    #[test]
+    fn the_refusal_message_is_plain_words() {
+        let message = friendly_error(BOT);
+        assert!(message.starts_with("YouTube is refusing downloads"));
+        for raw in ["cookies", "Sign in", "\u{fffd}", "("] {
+            assert!(!message.contains(raw), "{message}");
+        }
+        assert!(!video_specific(&message));
+    }
+
+    #[test]
+    fn requests_pause_for_a_minute_after_a_refusal() {
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let mut pause = Pause::default();
+        assert!(pause.check(start).is_ok());
+        pause.start(start);
+        let held = pause.check(after(15)).unwrap_err().to_string();
+        assert!(held.starts_with(REFUSED), "{held}");
+        assert!(held.contains("about 50 seconds"), "{held}");
+        assert!(pause.check(after(59)).is_err());
+        assert!(pause.check(after(60)).is_ok());
+        pause.start(start);
+        pause.clear();
+        assert!(pause.check(after(1)).is_ok());
+    }
+
+    /// A stand-in for yt-dlp that counts its runs in `calls`. The first run
+    /// does `first` if given; every other one is refused as a bot.
+    fn fake_ytdlp(dir: &Path, first: Option<&str>) -> PathBuf {
+        let refusal = "ERROR: Sign in to confirm you are not a bot";
+        #[cfg(windows)]
+        {
+            let first = first.map_or(String::new(), |line| {
+                format!("if exist \"%~dp0first\" goto refuse\r\necho x>\"%~dp0first\"\r\n{line}\r\nexit /b 1\r\n:refuse\r\n")
+            });
+            let exe = dir.join("fake.bat");
+            let script = format!(
+                "@echo off\r\necho x>>\"%~dp0calls\"\r\n{first}echo {refusal} 1>&2\r\nexit /b 1\r\n"
+            );
+            std::fs::write(&exe, script).unwrap();
+            exe
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let first = first.map_or(String::new(), |line| {
+                format!("if [ ! -e \"$d/first\" ]; then : > \"$d/first\"; {line}; exit 1; fi\n")
+            });
+            let exe = dir.join("fake.sh");
+            let script = format!(
+                "#!/bin/sh\nd=$(dirname \"$0\")\necho x >> \"$d/calls\"\n{first}echo '{refusal}' >&2\nexit 1\n"
+            );
+            std::fs::write(&exe, script).unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            exe
+        }
+    }
+
+    fn calls(dir: &Path) -> usize {
+        std::fs::read_to_string(dir.join("calls")).map_or(0, |t| t.lines().count())
+    }
+
+    fn several_uploads() -> Match {
+        Match {
+            alternatives: vec!["bbbbbbbbbbb".into(), "ccccccccccc".into()],
+            fallback_pending: true,
+            query: ("Numb".into(), "Linkin Park".into()),
+            ..Match::known("aaaaaaaaaaa").unwrap()
+        }
+    }
+
+    #[test]
+    fn a_refused_search_is_not_widened() {
+        let dir = live_dir("refused-search");
+        let exe = fake_ytdlp(&dir, None);
+        let cancel = AtomicBool::new(false);
+        let key = cache_key("Numb", "Linkin Park");
+        let error = find_with(&exe, "Numb", "Linkin Park", key, &|_| {}, &cancel).unwrap_err();
+        assert!(is_refusal(&error), "{error}");
+        assert_eq!(calls(&dir), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_refused_download_tries_nothing_else() {
+        let dir = live_dir("refused-download");
+        let exe = fake_ytdlp(&dir, None);
+        let cancel = AtomicBool::new(false);
+        let error = download_with(
+            &exe,
+            &several_uploads(),
+            &dir,
+            AudioFormat::Original,
+            false,
+            &|_| {},
+            &cancel,
+        )
+        .unwrap_err();
+        assert!(is_refusal(&error), "{error}");
+        assert_eq!(calls(&dir), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_refused_wider_search_skips_the_last_resort() {
+        let dir = live_dir("refused-wide");
+        // The only upload is by someone else, so a last resort is waiting.
+        let line = if cfg!(windows) {
+            "echo META\tOther\tOther\tOther\tNumb"
+        } else {
+            "printf 'META\\tOther\\tOther\\tOther\\tNumb\\n'"
+        };
+        let exe = fake_ytdlp(&dir, Some(line));
+        let cancel = AtomicBool::new(false);
+        let found = Match {
+            alternatives: Vec::new(),
+            ..several_uploads()
+        };
+        let error = download_with(
+            &exe,
+            &found,
+            &dir,
+            AudioFormat::Original,
+            false,
+            &|_| {},
+            &cancel,
+        )
+        .unwrap_err();
+        assert!(is_refusal(&error), "{error}");
+        assert_eq!(calls(&dir), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn only_failures_a_script_solver_could_fix_trigger_the_retry() {
         assert!(needs_js(
             "ERROR: [youtube] x: Requested format is not available"
         ));
         assert!(needs_js("WARNING: n challenge solving failed"));
-        assert!(needs_js("ERROR: Sign in to confirm you’re not a bot"));
+        assert!(needs_js("ERROR: [youtube] x: Sign in to confirm your age"));
         assert!(needs_js(
             "ERROR: unable to download video data: HTTP Error 403: Forbidden"
         ));

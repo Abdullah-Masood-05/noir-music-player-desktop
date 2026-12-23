@@ -2,6 +2,17 @@
 
 Release notes are scoped to the version in `Cargo.toml`. A section here does not establish that its artifacts have been built, tested or published.
 
+## [Unreleased]
+
+### Fixes
+
+- **When YouTube Refuses Your Connection**: Discover now says so in plain
+  words and suggests what to try, without the technical text. It no longer
+  tries other uploads or searches again after a refusal, and waits a minute
+  before asking YouTube again. Songs already on your computer still play.
+- **Garbled Characters on Windows**: Apostrophes, accents and non-Latin names
+  reported by the downloader now come through correctly.
+
 ## [2.7.1]
 
 > [!CAUTION]
