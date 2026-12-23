@@ -6,7 +6,7 @@ use gpui_kit::*;
 use crate::app::{NoirPlayerModel, SongMenu};
 use crate::views::library::artwork_thumb;
 use crate::views::ui::{
-    backdrop_transition, dynamic_subtitle, dynamic_text, format_duration, icon_text, menu_divider,
+    backdrop_transition, dynamic_text, format_duration, icon_text, menu_dim, menu_divider,
     menu_panel, modal_transition, red, red_a, MenuItem,
 };
 
@@ -78,7 +78,7 @@ pub fn render_song_menu(model: &NoirPlayerModel, cx: &mut Context<NoirPlayerMode
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(dynamic_subtitle(is_light))
+                                            .text_color(menu_dim(is_light))
                                             .overflow_hidden()
                                             .text_ellipsis()
                                             .child(subtitle),
@@ -93,7 +93,7 @@ pub fn render_song_menu(model: &NoirPlayerModel, cx: &mut Context<NoirPlayerMode
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .text_color(dynamic_subtitle(is_light))
+                                    .text_color(menu_dim(is_light))
                                     .hover(move |s| s.bg(red_a(0.16)).text_color(red()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         cx.stop_propagation();

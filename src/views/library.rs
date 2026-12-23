@@ -23,6 +23,8 @@ use crate::views::ui::{
 const CONTENT_PADDING: f32 = 24.0;
 const SORT_PICKER_WIDTH: f32 = 184.0;
 const MEDIA_PICKER_WIDTH: f32 = 170.0;
+/// Room for a folder name and its hint.
+const HINTED_PICKER_WIDTH: f32 = 200.0;
 const SORT_MENU_WIDTH: f32 = 230.0;
 const MEDIA_MENU_WIDTH: f32 = 260.0;
 const TOOLBAR_GAP: f32 = 8.0;
@@ -242,8 +244,12 @@ fn header(
                 role: "Filter",
                 icon: MusicIcon::ListFilter,
                 label: filter_label,
-                hint: filter_hint,
-                width: MEDIA_PICKER_WIDTH,
+                hint: filter_hint.clone(),
+                width: if filter_hint.is_some() {
+                    HINTED_PICKER_WIDTH
+                } else {
+                    MEDIA_PICKER_WIDTH
+                },
                 active: filtered,
                 open: model.media_menu_open,
             },

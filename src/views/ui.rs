@@ -42,6 +42,15 @@ pub const LIGHT_FOREGROUND: u32 = 0x1A1A1A;
 pub const LIGHT_MUTED: u32 = 0x757575;
 pub const LIGHT_BORDER: u32 = 0xE4E4E7;
 
+// Menus are tinted like the title bar, a step lifted from the page. Their red
+// text is lighter (dark) or deeper (light) than `RED` to stay legible on it.
+const MENU_BG: u32 = 0x241113;
+const MENU_EDGE: u32 = 0x442226;
+const MENU_ACCENT: u32 = 0xFF5A55;
+const LIGHT_MENU_BG: u32 = 0xFFF3F2;
+const LIGHT_MENU_EDGE: u32 = 0xF0D3D3;
+const LIGHT_MENU_ACCENT: u32 = 0xC62828;
+
 pub fn apply_theme(mode: &str, cx: &mut App) {
     let is_light = mode.eq_ignore_ascii_case("light");
     if is_light {
@@ -520,22 +529,32 @@ impl RenderOnce for AccentPill {
     }
 }
 
-/// The surface every menu sits on: rounded, near black (white in the light
-/// theme), with a soft edge and a shadow.
+/// The border and dividers of a menu.
+fn menu_edge(is_light: bool) -> Hsla {
+    rgb(if is_light { LIGHT_MENU_EDGE } else { MENU_EDGE }).into()
+}
+
+/// Secondary text on a menu.
+pub fn menu_dim(is_light: bool) -> Hsla {
+    ink(is_light, 0.62)
+}
+
+/// The surface every menu sits on: deep wine (warm blush in the light theme),
+/// with a red-tinted edge and a quiet shadow.
 pub fn menu_panel(is_light: bool) -> Div {
     v_flex()
         .p(px(6.0))
         .gap(px(2.0))
-        .rounded(px(16.0))
-        .bg(dynamic_panel(is_light))
+        .rounded(px(8.0))
+        .bg(rgb(if is_light { LIGHT_MENU_BG } else { MENU_BG }))
         .border_1()
-        .border_color(ink(is_light, 0.12))
+        .border_color(menu_edge(is_light))
         .shadow(vec![BoxShadow::new(
             px(0.0),
-            px(12.0),
-            hsla(0.0, 0.0, 0.0, if is_light { 0.16 } else { 0.55 }),
+            px(6.0),
+            hsla(0.0, 0.0, 0.0, if is_light { 0.10 } else { 0.40 }),
         )
-        .blur_radius(px(32.0))])
+        .blur_radius(px(16.0))])
 }
 
 /// The line between groups of menu entries.
@@ -545,11 +564,11 @@ pub fn menu_divider(is_light: bool) -> Div {
         .mx(px(10.0))
         .my(px(4.0))
         .h(px(1.0))
-        .bg(ink(is_light, 0.12))
+        .bg(menu_edge(is_light))
 }
 
 /// One menu row: an icon, a label, an optional short note after it, and a
-/// check mark when it is the current choice. Hover and press match the pills.
+/// check mark when it is the current choice. Hover and press tint the row red.
 #[derive(IntoElement)]
 pub struct MenuItem {
     button: Button,
@@ -623,16 +642,21 @@ impl RenderOnce for MenuItem {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_light = matches!(cx.theme().mode, ThemeMode::Light);
         let text = if self.disabled {
-            ink(is_light, 0.38)
+            ink(is_light, 0.45)
         } else if self.selected || self.danger {
-            red()
+            rgb(if is_light {
+                LIGHT_MENU_ACCENT
+            } else {
+                MENU_ACCENT
+            })
+            .into()
         } else {
             dynamic_text(is_light)
         };
-        let (hover, pressed) = if self.danger {
-            (red_a(0.14), red_a(0.22))
+        let (hover, pressed) = if is_light {
+            (red_a(0.08), red_a(0.14))
         } else {
-            (ink(is_light, 0.07), ink(is_light, 0.13))
+            (red_a(0.14), red_a(0.22))
         };
         let style = ButtonCustomVariant::new(cx)
             .color(transparent_black())
@@ -656,7 +680,7 @@ impl RenderOnce for MenuItem {
             .h(px(40.0))
             .flex_shrink_0()
             .px(px(12.0))
-            .rounded(px(10.0))
+            .rounded(px(5.0))
             .child(
                 h_flex()
                     .w_full()
@@ -673,7 +697,7 @@ impl RenderOnce for MenuItem {
                             .flex_1()
                             .min_w_0()
                             .gap(px(4.0))
-                            .child(hinted_label(self.label, self.hint, ink(is_light, 0.50)))
+                            .child(hinted_label(self.label, self.hint, menu_dim(is_light)))
                             .children(
                                 self.trailing
                                     .map(|trailing| div().flex_shrink_0().child(trailing)),

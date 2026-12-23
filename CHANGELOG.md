@@ -7,8 +7,8 @@ Release notes are scoped to the version in `Cargo.toml`. A section here does not
 ### Improvements
 
 - **New Menus**: The Library filter and sort menus, the song menu and the
-  playlist list in "Add to playlist" share a rounded look with an icon on every
-  row. The current choice is red with a check mark, and removing a song from a
+  playlist list in "Add to playlist" share one look in the app's red-tinted
+  colours, with an icon on every row. The current choice is red with a check mark, and removing a song from a
   playlist is set apart from the rest.
 - **Folder Filter**: Each folder shows how many songs it holds, and long folder
   names no longer push the count out of view. Folders with the same name show
