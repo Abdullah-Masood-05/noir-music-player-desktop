@@ -2,36 +2,6 @@
 
 Release notes are scoped to the version in `Cargo.toml`. A section here does not establish that its artifacts have been built, tested or published.
 
-## [2.7.3]
-
-> [!CAUTION]
-> **Windows may stop Noir Player from running.** Noir Player isn't
-> code-signed, so SmartScreen or Smart App Control can block the installer,
-> and Windows Security can delete the app or the yt-dlp helper Discover needs.
-> If Windows says it blocked the app to protect you, Smart App Control is on:
-> open Windows Security → App & browser control → Smart App Control settings,
-> choose Off, then run the installer again. See
-> [If Windows blocks Noir Player](https://github.com/Abdullah-Masood-05/noir-music-player-desktop#if-windows-blocks-noir-player)
-> for every fix: getting past SmartScreen, turning off Smart App Control,
-> restoring a file Windows Security removed, and adding exclusions for Noir
-> Player's folders.
-
-Version 2.7.3 gives the menus a new look and adds sorting by recently played. It also includes the 2.7.2 fixes for when YouTube refuses your connection.
-
-### Improvements
-
-- **New Menus**: The Library filter and sort menus, the song menu and the
-  playlist list in "Add to playlist" share one look in the app's red-tinted
-  colours, with an icon on every row. The current choice is red with a check
-  mark, and removing a song from a playlist is set apart from the rest.
-- **Folder Filter**: Each folder shows how many songs it holds, and long folder
-  names no longer push the count out of view. Folders with the same name show
-  where each one is.
-- **Escape Closes Menus**: Escape now closes the Library filter and sort menus.
-- **Sort by Recently Played**: Songs you played last come first, followed by the
-  rest in title order. "A to Z" and "Z to A" are now "Title (A–Z)" and
-  "Title (Z–A)", and "Recently Added" is now "Date Added".
-
 ## [2.7.2]
 
 > [!CAUTION]
@@ -46,7 +16,21 @@ Version 2.7.3 gives the menus a new look and adds sorting by recently played. It
 > restoring a file Windows Security removed, and adding exclusions for Noir
 > Player's folders.
 
-Version 2.7.2 handles YouTube refusing your connection more clearly.
+Version 2.7.2 gives the menus a new look, adds sorting by recently played, and is clearer when YouTube refuses your connection.
+
+### Improvements
+
+- **New Menus**: The Library filter and sort menus, the song menu and the
+  playlist list in "Add to playlist" share one look in the app's red-tinted
+  colours, with an icon on every row. The current choice is red with a check
+  mark, and removing a song from a playlist is set apart from the rest.
+- **Folder Filter**: Each folder shows how many songs it holds, and long folder
+  names no longer push the count out of view. Folders with the same name show
+  where each one is.
+- **Escape Closes Menus**: Escape now closes the Library filter and sort menus.
+- **Sort by Recently Played**: Songs you played last come first, followed by the
+  rest in title order. "A to Z" and "Z to A" are now "Title (A–Z)" and
+  "Title (Z–A)", and "Recently Added" is now "Date Added".
 
 ### Fixes
 
