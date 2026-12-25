@@ -363,6 +363,26 @@ fn parse_release(json: &Value) -> Result<ReleaseInfo> {
     })
 }
 
+/// Whether a release file was built for processor `arch` (a value of
+/// `std::env::consts::ARCH`). ARM packages say `arm64` or `aarch64` in their
+/// name; every other Windows and Linux package is x86_64.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+fn built_for(name: &str, arch: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let arm = name.contains("arm64") || name.contains("aarch64");
+    arm == (arch == "aarch64")
+}
+
+/// The release files this processor can run.
+#[cfg(any(windows, target_os = "linux"))]
+fn assets_for_this_arch(assets: &[ReleaseAsset]) -> Vec<ReleaseAsset> {
+    assets
+        .iter()
+        .filter(|asset| built_for(&asset.name, std::env::consts::ARCH))
+        .cloned()
+        .collect()
+}
+
 /// Picks the release asset that this platform can install. `preference` is
 /// the saved Windows install type and is ignored elsewhere.
 pub fn platform_asset(
@@ -371,7 +391,9 @@ pub fn platform_asset(
 ) -> Option<&ReleaseAsset> {
     #[cfg(target_os = "windows")]
     {
-        windows_asset(assets, update_plan(install_scope(), preference))
+        let usable = assets_for_this_arch(assets);
+        let picked = windows_asset(&usable, update_plan(install_scope(), preference))?;
+        assets.iter().find(|asset| *asset == picked)
     }
     #[cfg(target_os = "macos")]
     {
@@ -388,7 +410,9 @@ pub fn platform_asset(
         let package = linux::detected()
             .package()
             .unwrap_or_else(linux::system_package);
-        linux::asset(assets, package)
+        let usable = assets_for_this_arch(assets);
+        let picked = linux::asset(&usable, package)?;
+        assets.iter().find(|asset| *asset == picked)
     }
 }
 
@@ -1905,6 +1929,28 @@ mod tests {
                 "Linux should pick .deb, got {}",
                 picked.name
             );
+        }
+    }
+
+    #[test]
+    fn packages_are_matched_to_the_processor() {
+        for name in [
+            "noir-player-1.3.0-windows-x64-setup.exe",
+            "noir-player-1.3.0-windows-x64.msi",
+            "noir-player-1.3.0-linux-x64.deb",
+            "noir-player-1.3.0-x86_64.pkg.tar.zst",
+        ] {
+            assert!(built_for(name, "x86_64"), "{name}");
+            assert!(!built_for(name, "aarch64"), "{name}");
+        }
+        for name in [
+            "noir-player-1.3.0-windows-arm64-setup.exe",
+            "noir-player-1.3.0-windows-arm64.msi",
+            "noir-player-1.3.0-linux-arm64.deb",
+            "noir-player-1.3.0-aarch64.pkg.tar.zst",
+        ] {
+            assert!(built_for(name, "aarch64"), "{name}");
+            assert!(!built_for(name, "x86_64"), "{name}");
         }
     }
 
