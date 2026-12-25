@@ -60,10 +60,12 @@ mod windows {
         let pe = u32::from_le_bytes(offset.try_into()?) as usize;
         let header = original.get(pe..).context("Invalid PE offset")?;
         ensure!(header.get(..4) == Some(b"PE\0\0"), "Invalid PE signature");
-        ensure!(
-            header.get(4..6) == Some(&[0x64, 0x86]),
-            "Only Windows x64 executables are supported"
-        );
+        // The PE machine field decides which installers to build.
+        let target = match header.get(4..6) {
+            Some([0x64, 0x86]) => "x86_64-pc-windows-msvc",
+            Some([0x64, 0xaa]) => "aarch64-pc-windows-msvc",
+            _ => bail!("Only Windows x64 and ARM64 executables are supported"),
+        };
 
         let icon = root.join("Noir_Player_Logo.ico");
         ensure!(icon.is_file(), "Missing icon: {}", icon.display());
@@ -82,7 +84,7 @@ mod windows {
         std::fs::create_dir(&stage)
             .with_context(|| format!("Cannot create staging directory {}", stage.display()))?;
 
-        let result = package(&root, &release, &stage, &icon);
+        let result = package(&root, &release, &stage, &icon, target);
 
         let _ = std::fs::remove_dir_all(&stage);
         result?;
@@ -95,7 +97,7 @@ mod windows {
     }
 
     #[allow(deprecated)]
-    fn package(root: &Path, release: &Path, stage: &Path, icon: &Path) -> Result<()> {
+    fn package(root: &Path, release: &Path, stage: &Path, icon: &Path, target: &str) -> Result<()> {
         std::fs::copy(
             release.join("noir_player.exe"),
             stage.join("noir_player.exe"),
@@ -159,7 +161,7 @@ mod windows {
 
         let settings = SettingsBuilder::new()
             .project_out_directory(stage)
-            .target("x86_64-pc-windows-msvc".into())
+            .target(target.into())
             .package_types(vec![PackageType::WindowsMsi, PackageType::Nsis])
             .package_settings(PackageSettings {
                 product_name: name.into(),
