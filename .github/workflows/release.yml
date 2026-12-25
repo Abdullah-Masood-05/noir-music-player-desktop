@@ -68,7 +68,7 @@ jobs:
           - os: windows-2022
             target: x86_64-pc-windows-msvc
             platform: windows-x64
-          - os: macos-15
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             platform: macos-arm64
           - os: ubuntu-24.04
@@ -199,6 +199,12 @@ jobs:
               f"Version mismatch: plist={info['CFBundleShortVersionString']} env={os.environ['VERSION']}"
           executable = app / 'Contents/MacOS' / info['CFBundleExecutable']
           assert subprocess.check_output(['lipo', '-archs', str(executable)], text=True).strip() == 'arm64'
+          # arm64 Macs refuse to run unsigned code; the linker ad-hoc signs it.
+          # Verify a copy, because codesign treats a bundle's main executable
+          # as the whole bundle, which is not sealed.
+          signed_copy = pathlib.Path(os.environ['RUNNER_TEMP']) / 'noir-signature-check'
+          shutil.copyfile(executable, signed_copy)
+          subprocess.run(['codesign', '--verify', '--strict', '--verbose=2', str(signed_copy)], check=True)
           # cargo-bundle only packs icons that already match a size icns
           # accepts, and the logo is 700x688, so it produced no icns at all and
           # left CFBundleIconFile unset. Build the icon set with the platform's

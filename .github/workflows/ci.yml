@@ -35,8 +35,11 @@ jobs:
         include:
           - os: windows-2022
             target: x86_64-pc-windows-msvc
-          - os: macos-15
+          # Apple Silicon runners are scarce, so this cross-compiles on Intel.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
+            # An Intel host cannot execute arm64 tests, so they run natively.
+            test_target: x86_64-apple-darwin
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
     defaults:
@@ -76,7 +79,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy
           rustup default stable
-          rustup target add "${{ matrix.target }}"
+          rustup target add "${{ matrix.target }}" "${{ matrix.test_target || matrix.target }}"
           rustc --version --verbose
       - uses: Swatinem/rust-cache@v2
         with:
@@ -89,7 +92,7 @@ jobs:
       # --all-targets` subsumes `cargo check --all-targets`, so separate
       # check/build steps would compile the same graph twice more.
       - name: Test without service credentials
-        run: cargo test --locked --all-targets --target "${{ matrix.target }}"
+        run: cargo test --locked --all-targets --target "${{ matrix.test_target || matrix.target }}"
       - name: Clippy
         run: cargo clippy --locked --all-targets --target "${{ matrix.target }}" -- -D warnings
       - name: Typecheck Windows installer feature
