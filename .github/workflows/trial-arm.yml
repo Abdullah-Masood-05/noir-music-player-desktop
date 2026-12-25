@@ -193,7 +193,7 @@ jobs:
           # linuxdeploy's bundled strip is older than the system libraries.
           NO_STRIP: '1'
         run: |
-          version=$(python3 -c "import tomllib;print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          version=$(grep -m1 -E '^version = ' Cargo.toml | cut -d'"' -f2)
           echo "VERSION=$version" >> "$GITHUB_ENV"
           app_id=app.noirplayer.desktop
           grep -q "app_id: Some(\"$app_id\".into())" src/main.rs
