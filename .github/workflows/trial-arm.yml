@@ -1,0 +1,281 @@
+name: Trial ARM builds
+
+# Test builds only: artifacts, no release.
+on:
+  push:
+    branches: [ci/arm-trial]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-arm-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  windows-arm64:
+    name: Windows ARM64
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: aarch64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+          rustc --version --verbose
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: trial-${{ env.TARGET }}
+          cache-on-failure: true
+      - name: Test
+        run: cargo test --locked --all-targets --target "$TARGET"
+      - name: Build release binary
+        run: cargo build --release --locked --bin noir_player --target "$TARGET"
+      - name: Verify the executable is ARM64 with a static CRT
+        run: |
+          exe="target/$TARGET/release/noir_player.exe"
+          python - "$exe" <<'PY'
+          import pathlib
+          import struct
+          import sys
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          pe = struct.unpack_from('<I', data, 0x3C)[0]
+          assert data[pe:pe + 4] == b'PE\0\0', 'not a PE file'
+          machine = struct.unpack_from('<H', data, pe + 4)[0]
+          print(f'PE machine type: {machine:#06x} (ARM64 is 0xaa64)')
+          assert machine == 0xAA64, 'not an ARM64 executable'
+          PY
+          python .github/workflows/scripts/check_static_crt.py --exe "$exe"
+      - name: Zip the bare executable
+        run: |
+          version=$(python -c "import tomllib;print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir -p dist
+          python - "$version" <<'PY'
+          import os
+          import sys
+          import zipfile
+          path = f'dist/noir-player-{sys.argv[1]}-windows-arm64-portable.zip'
+          with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
+              archive.write(f"target/{os.environ['TARGET']}/release/noir_player.exe", 'noir_player.exe')
+              archive.write('LICENSE')
+              archive.write('THIRD_PARTY_NOTICES.md')
+          PY
+      - name: Generate Windows installers
+        run: |
+          cargo installer --release-dir "target/$TARGET/release"
+          release="target/$TARGET/release"
+          cp "$release"/bundle/msi/*.msi "dist/noir-player-$VERSION-windows-arm64.msi"
+          cp "$release"/bundle/nsis/*.exe "dist/noir-player-$VERSION-windows-arm64-setup.exe"
+          git diff --exit-code -- Cargo.lock Cargo.toml
+      - name: Verify the installers carry the verified executable
+        run: |
+          python .github/workflows/scripts/check_static_crt.py \
+            --expect "target/$TARGET/release/noir_player.exe" \
+            --msi "dist/noir-player-$VERSION-windows-arm64.msi" \
+            --nsis "dist/noir-player-$VERSION-windows-arm64-setup.exe"
+      - name: Checksums
+        if: always()
+        run: |
+          cd dist
+          ls -l
+          sha256sum -- *
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trial-windows-arm64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Smoke test the packaged application
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Expand-Archive "dist/noir-player-$env:VERSION-windows-arm64-portable.zip" "$env:RUNNER_TEMP/smoke"
+          Get-CimInstance Win32_VideoController | Format-List Name, DriverVersion
+          $app = Start-Process "$env:RUNNER_TEMP/smoke/noir_player.exe" -PassThru `
+            -RedirectStandardOutput "$env:RUNNER_TEMP/smoke.out" -RedirectStandardError "$env:RUNNER_TEMP/smoke.err"
+          Start-Sleep -Seconds 15
+          $app.Refresh()
+          $exited = $app.HasExited
+          if (-not $exited) {
+            "Window title: '$($app.MainWindowTitle)' handle: $($app.MainWindowHandle)"
+            Stop-Process -Id $app.Id -Force
+          }
+          Get-Content "$env:RUNNER_TEMP/smoke.out", "$env:RUNNER_TEMP/smoke.err"
+          if ($exited) {
+            Write-Host "::error::SMOKE FAILED: the app exited within 15 s with code $($app.ExitCode)"
+            exit 1
+          }
+          Write-Host "SMOKE OK: the app stayed up for 15 s"
+
+  linux-arm64:
+    name: Linux ARM64 AppImage
+    # The oldest free ARM image, for the widest glibc compatibility.
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 90
+    env:
+      TARGET: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build, packaging and smoke test dependencies
+        timeout-minutes: 20
+        run: |
+          echo 'Acquire::Retries "5"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99-ci-network >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang libclang-dev \
+            libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev \
+            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev \
+            vulkan-validationlayers libvulkan1 libasound2-dev \
+            desktop-file-utils file imagemagick \
+            xvfb xauth x11-utils mesa-vulkan-drivers
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+          rustc --version --verbose
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: trial-${{ env.TARGET }}
+          cache-on-failure: true
+      - name: Test
+        run: cargo test --locked --all-targets --target "$TARGET"
+      - name: Build release binary
+        run: |
+          cargo build --release --locked --bin noir_player --target "$TARGET"
+          binary="target/$TARGET/release/noir_player"
+          file "$binary"
+          readelf -h "$binary" | grep -E 'Class|Machine'
+          readelf -h "$binary" | grep -q 'AArch64'
+          readelf -d "$binary" | grep NEEDED
+      - name: Fetch pinned AppImage tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          base=https://github.com
+          curl -fsSL --retry 5 -o linuxdeploy "$base/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-aarch64.AppImage"
+          curl -fsSL --retry 5 -o appimagetool "$base/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"
+          curl -fsSL --retry 5 -o runtime "$base/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64"
+          sha256sum --check <<'SUMS'
+          620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff  linuxdeploy
+          f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  appimagetool
+          00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444  runtime
+          SUMS
+          chmod +x linuxdeploy appimagetool
+      - name: Build the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          ARCH: aarch64
+          # linuxdeploy's bundled strip is older than the system libraries.
+          NO_STRIP: '1'
+        run: |
+          version=$(python3 -c "import tomllib;print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          app_id=app.noirplayer.desktop
+          grep -q "app_id: Some(\"$app_id\".into())" src/main.rs
+          work="$RUNNER_TEMP/appimage"
+          mkdir -p "$work" dist
+          cat > "$work/$app_id.desktop" <<DESK
+          [Desktop Entry]
+          Type=Application
+          Name=Noir Player
+          Comment=Noir Player music player
+          Exec=noir_player
+          Icon=$app_id
+          Terminal=false
+          Categories=AudioVideo;Audio;Music;Player;
+          StartupWMClass=$app_id
+          DESK
+          desktop-file-validate "$work/$app_id.desktop"
+          convert Noir_Player_Logo.png -resize 256x256 -background none -gravity center -extent 256x256 "$work/$app_id.png"
+          "$RUNNER_TEMP/tools/linuxdeploy" --appdir "$work/AppDir" \
+            --executable "target/$TARGET/release/noir_player" \
+            --desktop-file "$work/$app_id.desktop" \
+            --icon-file "$work/$app_id.png"
+          install -Dm644 LICENSE "$work/AppDir/usr/share/licenses/noir-player/LICENSE"
+          install -Dm644 THIRD_PARTY_NOTICES.md "$work/AppDir/usr/share/licenses/noir-player/THIRD_PARTY_NOTICES.md"
+          "$RUNNER_TEMP/tools/appimagetool" --no-appstream --runtime-file "$RUNNER_TEMP/tools/runtime" \
+            "$work/AppDir" "dist/noir-player-$version-linux-arm64.AppImage"
+      - name: Inspect the AppImage
+        run: |
+          image="$PWD/dist/noir-player-$VERSION-linux-arm64.AppImage"
+          file "$image"
+          readelf -h "$image" | grep -q 'AArch64'
+          mkdir -p "$RUNNER_TEMP/inspect"
+          cd "$RUNNER_TEMP/inspect"
+          "$image" --appimage-extract >/dev/null
+          file squashfs-root/usr/bin/noir_player
+          echo '--- bundled libraries'
+          ls squashfs-root/usr/lib
+          if ls squashfs-root/usr/lib | grep -E '^(libc|libm|libdl|libpthread|libGL|libEGL|libvulkan|libasound|libpipewire|libwayland-client)[.-]|^ld-linux|_dri\.so'; then
+            echo '::error::A library that must come from the host was bundled'
+            exit 1
+          fi
+          echo '--- required GLIBC versions'
+          find squashfs-root -type f -exec sh -c 'for f; do readelf -h "$f" >/dev/null 2>&1 || continue
+            readelf -h "$f" | grep -q AArch64 || { echo "::error::$f is not AArch64"; exit 1; }
+            v=$(readelf -W -V "$f" | grep -oE "GLIBC_[0-9]+(\.[0-9]+)+" | sort -uV | tail -1)
+            echo "${v:-none}  $f"; done' sh {} + | tee versions.txt
+          echo "Highest required GLIBC symbol version: $(grep -oE '^GLIBC_[0-9.]+' versions.txt | sort -V | tail -1)"
+      - name: Checksums
+        run: |
+          cd dist
+          ls -l
+          sha256sum -- *
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trial-linux-arm64
+          path: dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Smoke test the AppImage under Xvfb
+        continue-on-error: true
+        env:
+          # The runner has no GPU; this lets GPUI use Mesa's software Vulkan.
+          ZED_ALLOW_EMULATED_GPU: '1'
+          RUST_BACKTRACE: '1'
+        run: |
+          export IMAGE="$PWD/dist/noir-player-$VERSION-linux-arm64.AppImage"
+          xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
+            "$IMAGE" --appimage-extract-and-run >"$RUNNER_TEMP/smoke.log" 2>&1 &
+            pid=$!
+            sleep 15
+            xwininfo -root -tree | grep -i -E "noir" || echo "no Noir window found"
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "SMOKE OK: the app stayed up for 15 s"
+              kill "$pid"
+              status=0
+            else
+              wait "$pid"
+              echo "::error::SMOKE FAILED: the app exited within 15 s with code $?"
+              status=1
+            fi
+            cat "$RUNNER_TEMP/smoke.log"
+            exit $status
+          '
