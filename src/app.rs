@@ -2303,8 +2303,17 @@ impl NoirPlayerModel {
                 }
             }
         }
-        if self.player.poll() {
-            dirty = true;
+        match self.player.poll() {
+            media::Polled::Unchanged => {}
+            media::Polled::Changed => dirty = true,
+            // Headphones pulled or switched off: stay paused, and don't let a
+            // preview still being prepared start on the speakers.
+            media::Polled::Unplugged => {
+                self.cancel_preparing_audio(cx);
+                self.cancel_seek_drag();
+                self.is_playing = false;
+                dirty = true;
+            }
         }
         if self.is_playing && self.player.is_finished() {
             self.cancel_seek_drag();

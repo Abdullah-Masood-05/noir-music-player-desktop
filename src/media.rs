@@ -1576,6 +1576,11 @@ const RELEASE_WAIT: Duration = Duration::from_secs(1);
 const END_SLACK: Duration = Duration::from_secs(1);
 const HEARTBEAT_STRIDE: u32 = 256;
 
+/// How long a lost or broken output is left closed before deciding whether its
+/// device is really gone, so a brief dropout (a Bluetooth profile switch, a
+/// driver reset) does not pause.
+const UNPLUG_SETTLE: Duration = Duration::from_millis(1500);
+
 /// Silent source whose counter shows the UI thread that the audio callback still runs.
 struct Heartbeat {
     beats: Arc<AtomicU64>,
@@ -1655,6 +1660,65 @@ fn should_rebuild(
         HEARTBEAT_STARTUP_GRACE
     };
     failed || heartbeat_age >= timeout || default_changed
+}
+
+/// What a poll does about the open output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutputStep {
+    Keep,
+    /// Another device became the default while this one is still there.
+    Follow,
+    /// Close it, wait `UNPLUG_SETTLE`, then see whether its device is gone.
+    Settle,
+}
+
+/// `broken` is a failed or stalled stream. `present` says whether the stream's
+/// device is still listed, `None` when that cannot be told.
+fn output_step(broken: bool, default_changed: bool, present: Option<bool>) -> OutputStep {
+    if broken || (default_changed && present == Some(false)) {
+        OutputStep::Settle
+    } else if default_changed {
+        OutputStep::Follow
+    } else {
+        OutputStep::Keep
+    }
+}
+
+/// Whether an output device of this name is still active; `None` when the
+/// devices cannot be listed.
+fn output_present(name: &str) -> Option<bool> {
+    // ALSA only lists devices it can open, and its "default" never goes away;
+    // the sound server moves the stream there.
+    if cfg!(target_os = "linux") {
+        return None;
+    }
+    // cpal's WASAPI `name()` panics when a device's property store can't be opened.
+    crate::crash::catch_quietly(|| {
+        let mut devices = cpal::default_host().output_devices().ok()?;
+        Some(devices.any(|device| {
+            crate::crash::catch_quietly(|| device.name().ok())
+                .flatten()
+                .is_some_and(|other| other == name)
+        }))
+    })
+    .flatten()
+}
+
+/// What `poll` found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Polled {
+    Unchanged,
+    Changed,
+    /// The device in use is gone; playback is now paused.
+    Unplugged,
+}
+
+/// An output closed while waiting to see whether its device is gone.
+struct Lost {
+    /// The device it played on; `None` when that is not known.
+    device_name: Option<String>,
+    since: Instant,
+    released: mpsc::Receiver<()>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1860,6 +1924,7 @@ fn decode_at(
 pub struct MediaPlayer {
     output: Option<Output>,
     pending: Option<PendingOutput>,
+    lost: Option<Lost>,
     path: Option<PathBuf>,
     duration: Option<Duration>,
     volume: Cell<f32>,
@@ -1901,6 +1966,7 @@ impl MediaPlayer {
         Self {
             output,
             pending: None,
+            lost: None,
             path: None,
             duration: None,
             volume: Cell::new(1.0),
@@ -1918,6 +1984,7 @@ impl MediaPlayer {
 
     pub fn has_output(&self) -> bool {
         self.output.is_some()
+            || self.lost.is_some()
             || self
                 .pending
                 .as_ref()
@@ -1932,8 +1999,19 @@ impl MediaPlayer {
         });
     }
 
-    /// Reopens a lost, stalled or no-longer-default output; true when the output changed.
-    pub fn poll(&mut self) -> bool {
+    /// Pauses if the settled output's device turns out to be gone. Nothing
+    /// ever resumes by itself.
+    fn pause_if_unplugged(&self, present: Option<bool>) -> bool {
+        let gone = present == Some(false);
+        if gone {
+            self.pause();
+        }
+        gone
+    }
+
+    /// Reopens a lost, stalled or no-longer-default output, pausing when its
+    /// device has been unplugged or switched off.
+    pub fn poll(&mut self) -> Polled {
         let now = Instant::now();
         if let Some(pending) = &self.pending {
             let opened = match pending.opened.try_recv() {
@@ -1941,18 +2019,33 @@ impl MediaPlayer {
                 Err(mpsc::TryRecvError::Empty)
                     if now.saturating_duration_since(pending.started) < OPEN_TIMEOUT =>
                 {
-                    return false;
+                    return Polled::Unchanged;
                 }
                 Err(_) => None,
             };
             self.pending = None;
             let Some(opened) = opened else {
                 self.retry.back_off(OUTPUT_RETRY_MAX);
-                return true;
+                return Polled::Changed;
             };
             self.output = Some(Output::new(opened, now));
             self.restore();
-            return true;
+            return Polled::Changed;
+        }
+        if let Some(lost) = &self.lost {
+            if now.saturating_duration_since(lost.since) < UNPLUG_SETTLE {
+                return Polled::Unchanged;
+            }
+        }
+        if let Some(lost) = self.lost.take() {
+            let present = lost.device_name.as_deref().and_then(output_present);
+            let gone = self.pause_if_unplugged(present);
+            self.start_open(Some(lost.released), now);
+            return if gone {
+                Polled::Unplugged
+            } else {
+                Polled::Changed
+            };
         }
         let health = self.output.as_mut().map(|output| {
             let age = output
@@ -1963,15 +2056,14 @@ impl MediaPlayer {
                 age,
                 output.watch.has_beaten(),
                 output.device_name.clone(),
-                // CoreAudio's default-output unit already follows the system default.
-                cfg!(target_os = "macos") && output.on_default,
+                output.on_default,
             )
         });
-        let Some((failed, age, has_beaten, opened_default, follows_default)) = health else {
+        let Some((failed, age, has_beaten, opened_default, on_default)) = health else {
             if self.retry.ready(now) {
                 self.start_open(None, now);
             }
-            return false;
+            return Polled::Unchanged;
         };
         let healthy = !should_rebuild(failed, age, has_beaten, false);
         if healthy {
@@ -1980,19 +2072,48 @@ impl MediaPlayer {
                 self.retry.reset();
             }
         }
-        let default_changed = healthy
-            && !follows_default
-            && self.device_poll.ready(now)
-            && default_output_name().is_some_and(|name| name != opened_default);
-        if !should_rebuild(failed, age, has_beaten, default_changed) || !self.retry.ready(now) {
-            return false;
+        let new_default = (healthy && self.device_poll.ready(now))
+            .then(default_output_name)
+            .flatten()
+            .filter(|name| *name != opened_default);
+        // A stream opened on a fallback device is not on the one named.
+        let device_name = opened_default.filter(|_| on_default);
+        let present = (!healthy || new_default.is_some())
+            .then(|| device_name.as_deref().and_then(output_present))
+            .flatten();
+        let step = output_step(!healthy, new_default.is_some(), present);
+        // An unplugged device is dealt with at once; anything else is throttled.
+        if step == OutputStep::Keep || (present != Some(false) && !self.retry.ready(now)) {
+            return Polled::Unchanged;
+        }
+        // CoreAudio's default-output unit already follows the system default.
+        if step == OutputStep::Follow && cfg!(target_os = "macos") && on_default {
+            if let (Some(output), Some(name)) = (self.output.as_mut(), new_default) {
+                output.device_name = name;
+            }
+            return Polled::Unchanged;
         }
         if !has_beaten {
             self.retry.back_off(OUTPUT_RETRY_MAX);
         }
-        let released = self.output.take().map(Output::release);
-        self.start_open(released, now);
-        true
+        let Some(output) = self.output.take() else {
+            return Polled::Unchanged;
+        };
+        if self.path.is_some() && !output.sink.empty() {
+            self.last_position =
+                playback_position(self.start, output.sink.get_pos(), self.duration);
+        }
+        let released = output.release();
+        if step == OutputStep::Settle {
+            self.lost = Some(Lost {
+                device_name,
+                since: now,
+                released,
+            });
+        } else {
+            self.start_open(Some(released), now);
+        }
+        Polled::Changed
     }
 
     fn publish_equalizer(&self) {
@@ -2980,6 +3101,44 @@ mod tests {
         // A stream still starting up gets the longer grace period.
         assert!(!should_rebuild(false, HEARTBEAT_TIMEOUT, false, false));
         assert!(should_rebuild(false, HEARTBEAT_STARTUP_GRACE, false, false));
+    }
+
+    #[test]
+    fn only_a_removed_device_or_a_broken_stream_settles() {
+        // Removed: the default moved because the device in use is gone.
+        assert_eq!(output_step(false, true, Some(false)), OutputStep::Settle);
+        // Switched in system settings, or a new device plugged in: the old one
+        // is still there, so playback follows.
+        assert_eq!(output_step(false, true, Some(true)), OutputStep::Follow);
+        // Unknown never counts as removed.
+        assert_eq!(output_step(false, true, None), OutputStep::Follow);
+        assert_eq!(output_step(false, false, None), OutputStep::Keep);
+        for present in [None, Some(true), Some(false)] {
+            assert_eq!(output_step(true, false, present), OutputStep::Settle);
+        }
+    }
+
+    #[test]
+    fn unplugging_pauses_in_place_and_nothing_resumes() {
+        let temp = TempDir::new();
+        let path = temp.0.join("tone.wav");
+        write_wav(&path);
+        let mut player = MediaPlayer::with_output(None);
+        // A song loaded while the output is away must not start on another.
+        player.load(&path).unwrap();
+        player.seek(Duration::from_millis(400)).unwrap();
+        player.play();
+        // A dropout the device survives keeps playing.
+        assert!(!player.pause_if_unplugged(Some(true)));
+        assert!(!player.pause_if_unplugged(None));
+        assert!(!player.is_paused());
+        assert!(player.pause_if_unplugged(Some(false)));
+        assert!(player.is_paused());
+        assert_eq!(player.position(), Duration::from_millis(400));
+        // Already paused stays paused, also when the device comes back.
+        assert!(player.pause_if_unplugged(Some(false)));
+        assert!(!player.pause_if_unplugged(Some(true)));
+        assert!(player.is_paused());
     }
 
     #[test]
