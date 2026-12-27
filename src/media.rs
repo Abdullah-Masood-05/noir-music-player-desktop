@@ -1867,6 +1867,9 @@ pub struct MediaPlayer {
     /// Where the current source was seeked to; rodio counts from there.
     start: Duration,
     last_position: Duration,
+    /// Counts loads and seeks, so the system media controls know when the
+    /// position has jumped.
+    position_epoch: u64,
     retry: Throttle,
     device_poll: Throttle,
     pub eq_state: Arc<std::sync::RwLock<EqualizerState>>,
@@ -1904,6 +1907,7 @@ impl MediaPlayer {
             want_playing: Cell::new(false),
             start: Duration::ZERO,
             last_position: Duration::ZERO,
+            position_epoch: 0,
             retry,
             device_poll,
             eq_state: Arc::new(std::sync::RwLock::new(EqualizerState::default())),
@@ -2002,6 +2006,7 @@ impl MediaPlayer {
 
     /// A fresh sink never waits on the audio thread, unlike seeking or clearing a dead one.
     fn replace_sink(&mut self, decoder: Option<Decoder<BufReader<File>>>) {
+        self.position_epoch += 1;
         let Some(output) = self.output.as_mut() else {
             return;
         };
@@ -2092,6 +2097,10 @@ impl MediaPlayer {
         }
     }
 
+    pub fn position_epoch(&self) -> u64 {
+        self.position_epoch
+    }
+
     pub fn duration(&self) -> Option<Duration> {
         self.duration
     }
@@ -2114,6 +2123,7 @@ impl MediaPlayer {
             .map_or(position, |duration| position.min(duration));
         if self.output.is_none() {
             self.last_position = position;
+            self.position_epoch += 1;
             return Ok(());
         }
         let (decoder, start) = decode_at(&path, position, self.duration)?;

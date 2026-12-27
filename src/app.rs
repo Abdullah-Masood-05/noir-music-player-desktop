@@ -413,6 +413,9 @@ pub struct NoirPlayerModel {
     pub queue: Vec<usize>,
     pub is_playing: bool,
     pub player: MediaPlayer,
+    /// Headset buttons, media keys and the system overlay; `None` where the
+    /// system offers none.
+    pub media_controls: Option<crate::media_controls::MediaSession>,
     pub status: SharedString,
     pub scanning: bool,
     pub volume: f32,
@@ -602,6 +605,7 @@ impl NoirPlayerModel {
             queue: Vec::new(),
             is_playing: false,
             player,
+            media_controls: crate::media_controls::start(window, cx),
             status: "Loading library...".into(),
             scanning: false,
             volume,
@@ -983,7 +987,7 @@ impl NoirPlayerModel {
         cx.notify();
     }
 
-    fn cancel_preparing_audio(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn cancel_preparing_audio(&mut self, cx: &mut Context<Self>) {
         if self
             .discover_jobs
             .current()
@@ -1657,7 +1661,10 @@ impl NoirPlayerModel {
         let Some(total) = self.player.duration().filter(|total| !total.is_zero()) else {
             return;
         };
-        let target = scale_duration(total, fraction);
+        self.seek_to(scale_duration(total, fraction), cx);
+    }
+
+    pub(crate) fn seek_to(&mut self, target: Duration, cx: &mut Context<Self>) {
         if let Err(error) = self.player.seek(target) {
             self.error = Some(format!("{error:#}"));
         }
@@ -2448,7 +2455,7 @@ impl NoirPlayerModel {
 
     /// Repeat Off: rewinds the finished song and leaves it paused at 0:00, so
     /// Play starts it again and the seek bar keeps working.
-    fn stop_at_start(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stop_at_start(&mut self, cx: &mut Context<Self>) {
         let cued = match self.current {
             Some(index) => self.cue_index(index, cx),
             None => false,
@@ -2477,7 +2484,7 @@ impl NoirPlayerModel {
         true
     }
 
-    fn stop_playback(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stop_playback(&mut self, cx: &mut Context<Self>) {
         self.is_playing = false;
         self.player.pause();
         cx.notify();

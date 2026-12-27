@@ -10,6 +10,7 @@ mod handoff;
 mod library_cache;
 mod lyrics;
 mod media;
+mod media_controls;
 mod single_instance;
 mod titlebar;
 mod tools;
@@ -70,6 +71,10 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            // The identity the installer's shortcuts carry, so Windows' media
+            // overlay shows the app's name and icon.
+            #[cfg(windows)]
+            cx.set_app_identity("app.noirplayer.desktop", "Noir Player");
 
             let loaded = app::LoadedStore::load();
             views::ui::apply_theme(loaded.theme_mode(), cx);

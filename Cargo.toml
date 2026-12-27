@@ -30,6 +30,14 @@ interprocess = { version = "2.4.4", default-features = false }
 [features]
 installer = ["dep:tauri-bundler", "dep:tauri-utils"]
 
+# System media controls (headset buttons, media keys, overlay).
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+souvlaki = { version = "0.9.3", default-features = false }
+
+# MPRIS over D-Bus; pure Rust, so the packages need no new system library.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
 [target.'cfg(windows)'.dependencies]
 # Already in the dependency tree; these features read the per-user install's
 # registry entry and the process token at startup.
