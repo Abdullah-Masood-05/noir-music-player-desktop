@@ -466,6 +466,272 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+  # ARM packages are extra: they never hold up or fail the x64 and macOS
+  # release. release-arm adds whichever of them were built. Their artifact names
+  # start with "arm-" so the release job's download pattern does not match them.
+  package-windows-arm:
+    needs: [validate, checks]
+    name: Package (aarch64-pc-windows-msvc)
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      TARGET: aarch64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+          rustc --version --verbose
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ env.TARGET }}
+          cache-on-failure: false
+      - name: Test
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_TEST_DEBUG: 0
+        run: cargo test --locked --all-targets --target "$TARGET"
+      - name: Build locked release binary
+        run: cargo build --release --locked --bin noir_player --target "$TARGET"
+      - name: Verify the executable is ARM64 with a static CRT
+        run: |
+          exe="target/$TARGET/release/noir_player.exe"
+          python - "$exe" <<'PY'
+          import pathlib
+          import struct
+          import sys
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          pe = struct.unpack_from('<I', data, 0x3C)[0]
+          assert data[pe:pe + 4] == b'PE\0\0', 'not a PE file'
+          assert struct.unpack_from('<H', data, pe + 4)[0] == 0xAA64, 'not an ARM64 executable'
+          PY
+          python .github/workflows/scripts/check_static_crt.py --exe "$exe"
+      - name: Zip the bare executable and generate the installer
+        run: |
+          mkdir -p dist
+          python - <<'PY'
+          import os
+          import zipfile
+          path = f"dist/noir-player-{os.environ['VERSION']}-windows-arm64-portable.zip"
+          with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
+              archive.write(f"target/{os.environ['TARGET']}/release/noir_player.exe", 'noir_player.exe')
+              archive.write('LICENSE')
+              archive.write('THIRD_PARTY_NOTICES.md')
+          PY
+          cargo installer --release-dir "target/$TARGET/release"
+          # Named -installer.exe, not -setup.exe: updaters in older copies take
+          # the first -setup.exe or .msi of a release whatever its processor.
+          cp "target/$TARGET/release"/bundle/nsis/*.exe "dist/noir-player-$VERSION-windows-arm64-installer.exe"
+      - name: Verify the installer carries the verified executable
+        run: |
+          python .github/workflows/scripts/check_static_crt.py \
+            --expect "target/$TARGET/release/noir_player.exe" \
+            --nsis "dist/noir-player-$VERSION-windows-arm64-installer.exe"
+      - name: Smoke test the packaged application
+        shell: pwsh
+        run: |
+          Expand-Archive "dist/noir-player-$env:VERSION-windows-arm64-portable.zip" "$env:RUNNER_TEMP/smoke"
+          $app = Start-Process "$env:RUNNER_TEMP/smoke/noir_player.exe" -PassThru `
+            -RedirectStandardOutput "$env:RUNNER_TEMP/smoke.out" -RedirectStandardError "$env:RUNNER_TEMP/smoke.err"
+          Start-Sleep -Seconds 15
+          $app.Refresh()
+          $exited = $app.HasExited
+          if (-not $exited) {
+            "Window title: '$($app.MainWindowTitle)'"
+            Stop-Process -Id $app.Id -Force
+          }
+          Get-Content "$env:RUNNER_TEMP/smoke.out", "$env:RUNNER_TEMP/smoke.err"
+          if ($exited) {
+            Write-Host "::error::SMOKE FAILED: the app exited within 15 s with code $($app.ExitCode)"
+            exit 1
+          }
+          Write-Host "SMOKE OK: the app stayed up for 15 s"
+      - name: Check lockfile and write SHA256 sidecar
+        run: |
+          git diff --exit-code -- Cargo.lock Cargo.toml
+          cd dist
+          for asset in *; do
+            test -s "$asset"
+            sha256sum "$asset" | sed 's/ \*/  /' > "$asset.sha256"
+          done
+          cat ./*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm-noir-player-windows-arm64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  package-linux-arm:
+    needs: [validate, checks]
+    name: Package (aarch64-unknown-linux-gnu)
+    # The oldest free ARM image, for the widest glibc compatibility.
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 90
+    continue-on-error: true
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      TARGET: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build, packaging and smoke test dependencies
+        timeout-minutes: 20
+        run: |
+          echo 'Acquire::Retries "5"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/99-ci-network >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang libclang-dev \
+            libfontconfig-dev libwayland-dev libwebkit2gtk-4.1-dev \
+            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev \
+            vulkan-validationlayers libvulkan1 libasound2-dev \
+            desktop-file-utils file imagemagick \
+            xvfb xauth x11-utils mesa-vulkan-drivers
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+          rustc --version --verbose
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ env.TARGET }}
+          cache-on-failure: false
+      - name: Test
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_PROFILE_TEST_DEBUG: 0
+        run: cargo test --locked --all-targets --target "$TARGET"
+      - name: Build release binary
+        run: |
+          cargo build --release --locked --bin noir_player --target "$TARGET"
+          binary="target/$TARGET/release/noir_player"
+          file "$binary"
+          readelf -h "$binary" | grep -E 'Class|Machine'
+          readelf -h "$binary" | grep -q 'AArch64'
+          readelf -d "$binary" | grep NEEDED
+      - name: Fetch pinned AppImage tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          base=https://github.com
+          curl -fsSL --retry 5 -o linuxdeploy "$base/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-aarch64.AppImage"
+          curl -fsSL --retry 5 -o appimagetool "$base/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage"
+          curl -fsSL --retry 5 -o runtime "$base/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64"
+          sha256sum --check <<'SUMS'
+          620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff  linuxdeploy
+          f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  appimagetool
+          00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444  runtime
+          SUMS
+          chmod +x linuxdeploy appimagetool
+      - name: Build the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          ARCH: aarch64
+          # linuxdeploy's bundled strip is older than the system libraries.
+          NO_STRIP: '1'
+        run: |
+          app_id=app.noirplayer.desktop
+          grep -q "app_id: Some(\"$app_id\".into())" src/main.rs
+          work="$RUNNER_TEMP/appimage"
+          mkdir -p "$work" dist
+          cat > "$work/$app_id.desktop" <<DESK
+          [Desktop Entry]
+          Type=Application
+          Name=Noir Player
+          Comment=Noir Player music player
+          Exec=noir_player
+          Icon=$app_id
+          Terminal=false
+          Categories=AudioVideo;Audio;Music;Player;
+          StartupWMClass=$app_id
+          DESK
+          desktop-file-validate "$work/$app_id.desktop"
+          convert Noir_Player_Logo.png -resize 256x256 -background none -gravity center -extent 256x256 "$work/$app_id.png"
+          "$RUNNER_TEMP/tools/linuxdeploy" --appdir "$work/AppDir" \
+            --executable "target/$TARGET/release/noir_player" \
+            --desktop-file "$work/$app_id.desktop" \
+            --icon-file "$work/$app_id.png"
+          install -Dm644 LICENSE "$work/AppDir/usr/share/licenses/noir-player/LICENSE"
+          install -Dm644 THIRD_PARTY_NOTICES.md "$work/AppDir/usr/share/licenses/noir-player/THIRD_PARTY_NOTICES.md"
+          "$RUNNER_TEMP/tools/appimagetool" --no-appstream --runtime-file "$RUNNER_TEMP/tools/runtime" \
+            "$work/AppDir" "dist/noir-player-$VERSION-linux-arm64.AppImage"
+      - name: Inspect the AppImage
+        run: |
+          image="$PWD/dist/noir-player-$VERSION-linux-arm64.AppImage"
+          file "$image"
+          readelf -h "$image" | grep -q 'AArch64'
+          mkdir -p "$RUNNER_TEMP/inspect"
+          cd "$RUNNER_TEMP/inspect"
+          "$image" --appimage-extract >/dev/null
+          file squashfs-root/usr/bin/noir_player
+          echo '--- bundled libraries'
+          ls squashfs-root/usr/lib
+          if ls squashfs-root/usr/lib | grep -E '^(libc|libm|libdl|libpthread|libGL|libEGL|libvulkan|libasound|libpipewire|libwayland-client)[.-]|^ld-linux|_dri\.so'; then
+            echo '::error::A library that must come from the host was bundled'
+            exit 1
+          fi
+          echo '--- required GLIBC versions'
+          find squashfs-root -type f -exec sh -c 'for f; do readelf -h "$f" >/dev/null 2>&1 || continue
+            readelf -h "$f" | grep -q AArch64 || { echo "::error::$f is not AArch64"; exit 1; }
+            v=$(readelf -W -V "$f" | grep -oE "GLIBC_[0-9]+(\.[0-9]+)+" | sort -uV | tail -1)
+            echo "${v:-none}  $f"; done' sh {} + | tee versions.txt
+          echo "Highest required GLIBC symbol version: $(grep -oE '^GLIBC_[0-9.]+' versions.txt | sort -V | tail -1)"
+      - name: Smoke test the AppImage under Xvfb
+        env:
+          # The runner has no GPU; this lets GPUI use Mesa's software Vulkan.
+          ZED_ALLOW_EMULATED_GPU: '1'
+          RUST_BACKTRACE: '1'
+        run: |
+          export IMAGE="$PWD/dist/noir-player-$VERSION-linux-arm64.AppImage"
+          xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
+            "$IMAGE" --appimage-extract-and-run >"$RUNNER_TEMP/smoke.log" 2>&1 &
+            pid=$!
+            sleep 15
+            xwininfo -root -tree | grep -i -E "noir" || echo "no Noir window found"
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "SMOKE OK: the app stayed up for 15 s"
+              kill "$pid"
+              status=0
+            else
+              wait "$pid"
+              echo "::error::SMOKE FAILED: the app exited within 15 s with code $?"
+              status=1
+            fi
+            cat "$RUNNER_TEMP/smoke.log"
+            exit $status
+          '
+      - name: Check lockfile and write SHA256 sidecar
+        run: |
+          git diff --exit-code -- Cargo.lock Cargo.toml
+          cd dist
+          for asset in *; do
+            test -s "$asset"
+            sha256sum "$asset" | sed 's/ \*/  /' > "$asset.sha256"
+          done
+          cat ./*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm-noir-player-linux-arm64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
   release:
     needs: [validate, checks, package]
     if: github.repository == 'Abdullah-Masood-05/noir-music-player-desktop' && (github.event_name == 'push' || inputs.create_draft)
@@ -522,3 +788,49 @@ jobs:
             gh release create "$RELEASE_TAG" dist/*.msi dist/*-setup.exe dist/*.dmg dist/*.deb dist/*.rpm dist/*.pkg.tar.zst dist/*.sha256 dist/SHA256SUMS \
               --verify-tag --title "Noir Player $VERSION" --notes-file release-notes.txt
           fi
+
+  # Runs after the release is published, so ARM never delays it.
+  release-arm:
+    needs: [validate, release, package-windows-arm, package-linux-arm]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: arm-noir-player-*
+          path: arm
+          merge-multiple: true
+      - name: Add the ARM packages to the release
+        run: |
+          mkdir -p arm current out
+          # A rerun must keep covering ARM files an earlier run published. A
+          # failed download stops here, so they never drop out of SHA256SUMS.
+          published=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          for suffix in windows-arm64-installer.exe windows-arm64-portable.zip linux-arm64.AppImage; do
+            name="noir-player-$VERSION-$suffix"
+            if [ ! -f "arm/$name" ] && grep -qxF "$name" <<<"$published"; then
+              gh release download "$RELEASE_TAG" -D arm -p "$name" -p "$name.sha256"
+            fi
+          done
+          gh release download "$RELEASE_TAG" -D current -p SHA256SUMS
+          gh release view "$RELEASE_TAG" --json body --jq .body > current/notes.md
+          python3 .github/workflows/scripts/add_arm_assets.py --version "$VERSION" \
+            --arm-dir arm --sums current/SHA256SUMS --notes current/notes.md --out-dir out
+          shopt -s nullglob
+          files=(arm/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo '::warning::No ARM packages were built for this release'
+            exit 0
+          fi
+          gh release upload "$RELEASE_TAG" "${files[@]}" out/SHA256SUMS --clobber
+          gh release edit "$RELEASE_TAG" --notes-file out/notes.md
