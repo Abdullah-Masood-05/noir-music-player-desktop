@@ -815,11 +815,13 @@ jobs:
       - name: Add the ARM packages to the release
         run: |
           mkdir -p arm current out
-          # A rerun must keep covering ARM files an earlier run published.
+          # A rerun must keep covering ARM files an earlier run published. A
+          # failed download stops here, so they never drop out of SHA256SUMS.
+          published=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
           for suffix in windows-arm64-installer.exe windows-arm64-portable.zip linux-arm64.AppImage; do
             name="noir-player-$VERSION-$suffix"
-            if [ ! -f "arm/$name" ]; then
-              gh release download "$RELEASE_TAG" -D arm -p "$name" -p "$name.sha256" || true
+            if [ ! -f "arm/$name" ] && grep -qxF "$name" <<<"$published"; then
+              gh release download "$RELEASE_TAG" -D arm -p "$name" -p "$name.sha256"
             fi
           done
           gh release download "$RELEASE_TAG" -D current -p SHA256SUMS
