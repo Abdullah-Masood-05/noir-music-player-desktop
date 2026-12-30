@@ -2,14 +2,33 @@
 
 Release notes are scoped to the version in `Cargo.toml`. A section here does not establish that its artifacts have been built, tested or published.
 
-## [Unreleased]
+## [2.7.4]
+
+> [!CAUTION]
+> **Windows may stop Noir Player from running.** Noir Player isn't
+> code-signed, so SmartScreen or Smart App Control can block the installer,
+> and Windows Security can delete the app or the yt-dlp helper Discover needs.
+> If Windows says it blocked the app to protect you, Smart App Control is on:
+> open Windows Security → App & browser control → Smart App Control settings,
+> choose Off, then run the installer again. See
+> [If Windows blocks Noir Player](https://github.com/Abdullah-Masood-05/noir-music-player-desktop#if-windows-blocks-noir-player)
+> for every fix: getting past SmartScreen, turning off Smart App Control,
+> restoring a file Windows Security removed, and adding exclusions for Noir
+> Player's folders.
+
+Version 2.7.4 stops updates from bringing back shortcuts you changed, and suggests a VPN when a download is blocked.
+
+### Improvements
+
+- **Downloads**: When a download fails for a reason a different connection might
+  get around, the message now suggests trying a VPN.
+- **ARM Downloads**: Releases now include builds for Windows on ARM and Linux on
+  ARM.
 
 ### Fixes
 
 - **Shortcuts**: On Windows, updating with the setup no longer puts the desktop
   or Start menu shortcut back if you renamed, moved or deleted it.
-- **Downloads**: When a download fails for a reason a different connection might
-  get around, the message now suggests trying a VPN.
 
 ## [2.7.3]
 
