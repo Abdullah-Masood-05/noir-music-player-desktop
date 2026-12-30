@@ -3,7 +3,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [ci/arm-release]
   workflow_dispatch:
     inputs:
       create_draft:
@@ -43,7 +42,7 @@ jobs:
           manifest = tomllib.loads(pathlib.Path('Cargo.toml').read_text())
           version = manifest['package']['version']
           assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?', version), 'Unsupported release version'
-          assert os.environ['RELEASE_REF'] in (f'refs/tags/v{version}', 'refs/heads/ci/arm-release'), 'Select an existing tag matching Cargo.toml, not a branch'
+          assert os.environ['RELEASE_REF'] == f'refs/tags/v{version}', 'Select an existing tag matching Cargo.toml, not a branch'
           notes = pathlib.Path('CHANGELOG.md').read_text()
           section = re.search(r'^## \[' + re.escape(version) + r'\][^\n]*\n(.*?)(?=^## |\Z)', notes, re.M | re.S)
           assert section and section.group(1).strip(), 'Missing version-scoped changelog notes'
@@ -51,7 +50,6 @@ jobs:
               output.write(f'version={version}\n')
           PY
   checks:
-    if: startsWith(github.ref, 'refs/tags/')
     needs: validate
     uses: ./.github/workflows/ci.yml
     with:
@@ -472,7 +470,7 @@ jobs:
   # release. release-arm adds whichever of them were built. Their artifact names
   # start with "arm-" so the release job's download pattern does not match them.
   package-windows-arm:
-    needs: [validate]
+    needs: [validate, checks]
     name: Package (aarch64-pc-windows-msvc)
     runs-on: windows-11-arm
     timeout-minutes: 90
@@ -578,7 +576,7 @@ jobs:
           compression-level: 0
 
   package-linux-arm:
-    needs: [validate]
+    needs: [validate, checks]
     name: Package (aarch64-unknown-linux-gnu)
     # The oldest free ARM image, for the widest glibc compatibility.
     runs-on: ubuntu-22.04-arm
