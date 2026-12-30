@@ -26,7 +26,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const LOOKUP_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_CANDIDATES: usize = 4;
 const REFUSAL_PAUSE: Duration = Duration::from_secs(60);
-const REFUSED: &str = "YouTube is refusing downloads from your internet connection right now. Try your phone's hotspot, or restart your router. It often clears by itself in a few hours.";
+const REFUSED: &str = "YouTube is refusing downloads from your internet connection right now. A VPN or your phone's hotspot may help, or restart your router. It often clears by itself in a few hours.";
 
 /// What Discover saves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,7 +377,7 @@ fn run(
         if Instant::now() >= deadline {
             kill_tree(&mut child);
             bail!(
-                "YouTube took too long to answer. Try again in a moment. (timed out after {} s)",
+                "YouTube took too long to answer. Try again in a moment; a VPN may help. (timed out after {} s)",
                 timeout.as_secs()
             );
         }
@@ -560,6 +560,8 @@ fn failure(stderr: &str) -> anyhow::Error {
     }
 }
 
+const UNKNOWN: &str = "Couldn't get this song from YouTube.";
+
 /// Plain words for what yt-dlp reported, with a short technical reason on
 /// the end for anyone reporting a problem.
 pub fn friendly_error(stderr: &str) -> String {
@@ -577,11 +579,11 @@ pub fn friendly_error(stderr: &str) -> String {
         "geo-restrict",
         "blocked it in your country",
     ]) {
-        "This song's video isn't available in your country. Try another song."
+        "This song's video isn't available in your country. A VPN may help, or try another song."
     } else if has(&["http error 429", "too many requests"]) {
-        "YouTube is limiting requests from this connection right now. Try again in a few minutes."
+        "YouTube is limiting requests from this connection right now. Try again in a few minutes, or a VPN may help."
     } else if has(&["http error 403"]) {
-        "YouTube refused the request. Try again in a few minutes; if it keeps happening, YouTube may have changed and an app update will fix it."
+        "YouTube refused the request. Try again in a few minutes, or a VPN may help. If it keeps happening, YouTube may have changed and an app update will fix it."
     } else if has(&[
         "video unavailable",
         "private video",
@@ -614,7 +616,7 @@ pub fn friendly_error(stderr: &str) -> String {
         "sslerror",
         "ssl:",
     ]) {
-        "Couldn't reach YouTube. Check your connection and try again."
+        "Couldn't reach YouTube. Check your connection and try again; a VPN may help."
     } else if has(&["larger than max-filesize", "file is larger than"]) {
         "This song's audio is too large to download (over 100 MiB)."
     } else if has(&[
@@ -625,8 +627,27 @@ pub fn friendly_error(stderr: &str) -> String {
         "no audio",
     ]) {
         "No playable audio was found for this song."
+    } else if has(&[
+        // Problems on this computer, which a VPN can't fix.
+        "no space left",
+        "not enough space",
+        "errno 28",
+        "winerror 112",
+        "permission denied",
+        "errno 13",
+        "access is denied",
+        "winerror 32",
+        "read-only file system",
+        "unable to write",
+        "unable to open for writing",
+        "unable to rename",
+        "ffmpeg",
+        "ffprobe",
+        "postprocessing",
+    ]) {
+        UNKNOWN
     } else {
-        "Couldn't get this song from YouTube."
+        "Couldn't get this song from YouTube. Trying a VPN may help."
     };
     let reason = lines
         .iter()
@@ -1103,7 +1124,7 @@ fn download_candidate(
         }
         return Err(self::failure(&stderr));
     }
-    bail!("Couldn't get this song from YouTube.")
+    bail!("{UNKNOWN} Trying a VPN may help.")
 }
 
 /// Downloads the audio of `found` into `dest` (an existing, empty folder) as
@@ -1384,6 +1405,34 @@ mod tests {
         assert!(!friendly_error("ERROR: Requested format is not available").contains('('));
         // Warnings alone don't read as an error about the video.
         assert!(friendly_error("WARNING: sign in to confirm\nERROR: boom").contains("boom"));
+    }
+
+    #[test]
+    fn a_vpn_is_suggested_only_where_it_may_help() {
+        for stderr in [
+            BOT,
+            "ERROR: HTTP Error 403: Forbidden",
+            "ERROR: HTTP Error 429: Too Many Requests",
+            "ERROR: The uploader has not made this video available in your country",
+            "ERROR: <urlopen error timed out>",
+            "ERROR: something odd happened",
+        ] {
+            let message = friendly_error(stderr);
+            assert!(message.contains("VPN"), "{stderr} -> {message}");
+        }
+        for stderr in [
+            "ERROR: Sign in to confirm your age",
+            "ERROR: Private video",
+            "ERROR: Video unavailable. This video has been removed by the uploader",
+            "ERROR: unable to write data: [Errno 28] No space left on device",
+            "ERROR: unable to open for writing: [Errno 13] Permission denied",
+            "ERROR: Postprocessing: ffprobe and ffmpeg not found",
+            "ERROR: Requested format is not available",
+            "ERROR: File is larger than max-filesize",
+        ] {
+            let message = friendly_error(stderr);
+            assert!(!message.contains("VPN"), "{stderr} -> {message}");
+        }
     }
 
     const BOT: &str = "ERROR: [youtube] abcdefghijk: Sign in to confirm you're not a bot. This helps protect our community. Use --cookies-from-browser";

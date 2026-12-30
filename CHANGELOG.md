@@ -8,6 +8,8 @@ Release notes are scoped to the version in `Cargo.toml`. A section here does not
 
 - **Shortcuts**: On Windows, updating with the setup no longer puts the desktop
   or Start menu shortcut back if you renamed, moved or deleted it.
+- **Downloads**: When a download fails for a reason a different connection might
+  get around, the message now suggests trying a VPN.
 
 ## [2.7.3]
 
