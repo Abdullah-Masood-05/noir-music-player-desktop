@@ -831,7 +831,10 @@ fn windows_install_script(pid: u32, installer: &Path, exe: &Path, log: &Path) ->
     } else {
         // No `/D`: the setup knows where it installed itself, and forcing a
         // directory is what put an install inside a build folder and left
-        // that path in the registry for the MSI to inherit.
+        // that path in the registry for the MSI to inherit. No `/UPDATE`: the
+        // setup's own hook (packaging/windows/installer-hooks.nsh) keeps a
+        // silent update from recreating shortcuts, while a first install
+        // still creates them.
         format!(r#"start "" /wait "{}" /S"#, installer.display())
     };
 

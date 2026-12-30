@@ -141,6 +141,16 @@ mod windows {
             .trim()
             .to_owned();
 
+        let hooks = root
+            .join("packaging")
+            .join("windows")
+            .join("installer-hooks.nsh");
+        ensure!(
+            hooks.is_file(),
+            "Missing installer hooks: {}",
+            hooks.display()
+        );
+
         let windows = WindowsSettings {
             icon_path: PathBuf::new(),
             webview_install_mode: WebviewInstallMode::Skip,
@@ -152,6 +162,8 @@ mod windows {
                 // updater relies on this setup installing for the current
                 // user, into %LOCALAPPDATA%, with no administrator prompt.
                 install_mode: NSISInstallerMode::CurrentUser,
+                // Keeps silent updates from recreating shortcuts.
+                installer_hooks: Some(hooks),
                 ..Default::default()
             }),
             ..Default::default()

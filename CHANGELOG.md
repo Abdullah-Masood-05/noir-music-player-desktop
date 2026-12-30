@@ -2,6 +2,13 @@
 
 Release notes are scoped to the version in `Cargo.toml`. A section here does not establish that its artifacts have been built, tested or published.
 
+## [Unreleased]
+
+### Fixes
+
+- **Shortcuts**: On Windows, updating with the setup no longer puts the desktop
+  or Start menu shortcut back if you renamed, moved or deleted it.
+
 ## [2.7.3]
 
 > [!CAUTION]
